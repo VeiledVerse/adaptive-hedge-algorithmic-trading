@@ -1,6 +1,9 @@
 # ── Project reference files (not for version control) ──────────────────────
 Plan Phase/
 
+# ── Downloaded market data (re-fetchable, not source) ──────────────────────
+Datasets/
+
 # ── Python / Jupyter artifacts ──────────────────────────────────────────────
 __pycache__/
 *.py[cod]
