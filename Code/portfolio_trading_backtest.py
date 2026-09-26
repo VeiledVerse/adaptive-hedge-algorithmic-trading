@@ -48,6 +48,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
+from matplotlib.ticker import FuncFormatter
 from matplotlib.colors import LinearSegmentedColormap
 
 
@@ -1811,7 +1812,7 @@ def plot_drawdown_comparison(
         )
 
     ax.legend(loc="lower left", fontsize=8, borderpad=0.6, labelspacing=0.4)
-    ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"{x:.0f}%"))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:.0f}%"))
     _apply_dark_axis_styling(
         ax, title="Portfolio Drawdown Over Time",
         xlabel="Date", ylabel="Drawdown (%)",
