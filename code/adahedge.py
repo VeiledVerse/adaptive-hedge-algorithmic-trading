@@ -28,8 +28,8 @@ numpy_random_generator = np.random.default_rng(GLOBAL_RANDOM_SEED)
 # ── Output paths ───────────────────────────────────────────────────────────────
 SCRIPT_DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(SCRIPT_DIRECTORY)
-PLOTS_OUTPUT_DIRECTORY = os.path.join(PROJECT_ROOT, "Plots")
-REPORTS_OUTPUT_DIRECTORY = os.path.join(PROJECT_ROOT, "Reports")
+PLOTS_OUTPUT_DIRECTORY = os.path.join(PROJECT_ROOT, "figures")
+REPORTS_OUTPUT_DIRECTORY = os.path.join(PROJECT_ROOT, "reports")
 
 # Ensure output directories exist
 os.makedirs(PLOTS_OUTPUT_DIRECTORY, exist_ok=True)
@@ -772,7 +772,7 @@ def plot_cumulative_losses(
                 ylabel=r"Cumulative Loss  $\sum_{s=1}^{t}\,\ell_s$",
                 round_indices=round_indices)
     fig.tight_layout()
-    save_figure_to_plots_directory(fig, f"{filename_prefix}_cumulative_loss")
+    save_figure_to_plots_directory(fig, f"{filename_prefix}-cumulative-loss")
 
 
 def plot_cumulative_regrets(
@@ -813,7 +813,7 @@ def plot_cumulative_regrets(
                 ylabel=r"Cumulative Regret  $R_t$",
                 round_indices=round_indices)
     fig.tight_layout()
-    save_figure_to_plots_directory(fig, f"{filename_prefix}_cumulative_regret")
+    save_figure_to_plots_directory(fig, f"{filename_prefix}-cumulative-regret")
 
 
 def plot_adahedge_learning_rate_decay(
@@ -850,7 +850,7 @@ def plot_adahedge_learning_rate_decay(
                 ylabel=r"Learning Rate  $\eta_t$  (log scale)",
                 round_indices=round_indices)
     fig.tight_layout()
-    save_figure_to_plots_directory(fig, f"{filename_prefix}_learning_rate_decay")
+    save_figure_to_plots_directory(fig, f"{filename_prefix}-learning-rate-decay")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1060,7 +1060,7 @@ def main():
             "Low-Gap Stochastic  "
             "[Expert 0: Bernoulli(0.49),  Others: Bernoulli(0.50)]"
         ),
-        filename_prefix="low_gap",
+        filename_prefix="low-gap",
         segment_learning_rate_decay_factor=phi,
     )
 

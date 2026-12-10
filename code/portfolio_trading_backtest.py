@@ -62,9 +62,9 @@ numpy_rng_phase2   = np.random.default_rng(PHASE2_RANDOM_SEED)
 # ── Directory paths ────────────────────────────────────────────────────────────
 _SCRIPT_DIR   = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT  = os.path.dirname(_SCRIPT_DIR)
-PLOTS_DIR     = os.path.join(PROJECT_ROOT, "Plots")
-DATASETS_DIR  = os.path.join(PROJECT_ROOT, "Datasets")
-REPORTS_DIR   = os.path.join(PROJECT_ROOT, "Reports")
+PLOTS_DIR     = os.path.join(PROJECT_ROOT, "figures")
+DATASETS_DIR  = os.path.join(PROJECT_ROOT, "data")
+REPORTS_DIR   = os.path.join(PROJECT_ROOT, "reports")
 for _directory in (PLOTS_DIR, DATASETS_DIR, REPORTS_DIR):
     os.makedirs(_directory, exist_ok=True)
 
@@ -216,7 +216,7 @@ def _apply_dark_axis_styling(ax, title: str, xlabel: str, ylabel: str) -> None:
 
 
 def _save_plot_to_directory(figure_handle, filename_without_extension: str) -> None:
-    """Save figure to Plots/ and close the handle."""
+    """Save figure to figures/ and close the handle."""
     full_output_path = os.path.join(PLOTS_DIR, filename_without_extension + ".png")
     figure_handle.savefig(full_output_path, bbox_inches="tight")
     plt.close(figure_handle)
@@ -230,7 +230,7 @@ def _save_plot_to_directory(figure_handle, filename_without_extension: str) -> N
 def download_or_load_etf_adjusted_close_prices() -> tuple[np.ndarray, pd.DatetimeIndex]:
     """
     Download daily adjusted-close prices for all 9 sector ETFs via yfinance.
-    Caches the result to Datasets/etf_daily_prices.csv to avoid re-downloading
+    Caches the result to data/etf-daily-prices.csv to avoid re-downloading
     on subsequent runs.  If the cache file is present and contains all 9 tickers,
     it is loaded directly.
 
@@ -244,7 +244,7 @@ def download_or_load_etf_adjusted_close_prices() -> tuple[np.ndarray, pd.Datetim
                               Row 0 = first available price; row T = final price.
             full_date_index : DatetimeIndex of length T+1 — one per price row.
     """
-    cache_file_path = os.path.join(DATASETS_DIR, "etf_daily_prices.csv")
+    cache_file_path = os.path.join(DATASETS_DIR, "etf-daily-prices.csv")
 
     if os.path.exists(cache_file_path):
         print(f"\n  [DATA] Loading cached prices -> {cache_file_path}")
@@ -1530,7 +1530,7 @@ def plot_cumulative_wealth_comparison(
     )
     ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"${x:,.0f}"))
     fig.tight_layout()
-    _save_plot_to_directory(fig, "trading_01_cumulative_wealth")
+    _save_plot_to_directory(fig, "trading-01-cumulative-wealth")
 
 
 def plot_weight_evolution_heatmaps(
@@ -1646,7 +1646,7 @@ def plot_weight_evolution_heatmaps(
         "AdaHedge Weight Evolution Heatmaps — Full + Strategy + Asset Marginals",
         fontsize=13, fontweight="bold", color=_TITLE, y=1.005,
     )
-    _save_plot_to_directory(fig, "trading_02_weight_heatmaps")
+    _save_plot_to_directory(fig, "trading-02-weight-heatmaps")
 
 
 def plot_net_asset_positions_overlaid_on_prices(
@@ -1740,7 +1740,7 @@ def plot_net_asset_positions_overlaid_on_prices(
         fontsize=12, fontweight="bold", color=_TITLE, y=1.01,
     )
     fig.tight_layout()
-    _save_plot_to_directory(fig, "trading_03_net_positions")
+    _save_plot_to_directory(fig, "trading-03-net-positions")
 
 
 def plot_rolling_sharpe_ratio_comparison(
@@ -1781,7 +1781,7 @@ def plot_rolling_sharpe_ratio_comparison(
         ylabel=f"Annualised Sharpe (rolling {ROLLING_SHARPE_WINDOW_SIZE_IN_DAYS}d)",
     )
     fig.tight_layout()
-    _save_plot_to_directory(fig, "trading_04_rolling_sharpe")
+    _save_plot_to_directory(fig, "trading-04-rolling-sharpe")
 
 
 def plot_drawdown_comparison(
@@ -1818,7 +1818,7 @@ def plot_drawdown_comparison(
         xlabel="Date", ylabel="Drawdown (%)",
     )
     fig.tight_layout()
-    _save_plot_to_directory(fig, "trading_05_drawdowns")
+    _save_plot_to_directory(fig, "trading-05-drawdowns")
 
 
 def plot_regret_vs_number_of_experts_sensitivity(
@@ -1942,7 +1942,7 @@ def plot_regret_vs_number_of_experts_sensitivity(
         ylabel=r"Final Cumulative Regret $R_T$",
     )
     fig.tight_layout()
-    _save_plot_to_directory(fig, "trading_06_regret_vs_n_experts")
+    _save_plot_to_directory(fig, "trading-06-regret-vs-n-experts")
 
 
 def plot_transaction_cost_sweep_analysis(
@@ -2051,7 +2051,7 @@ def plot_transaction_cost_sweep_analysis(
         fontsize=12, fontweight="bold", color=_TITLE, y=1.015,
     )
     fig.tight_layout()
-    _save_plot_to_directory(fig, "trading_07_cost_sweep")
+    _save_plot_to_directory(fig, "trading-07-cost-sweep")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -2062,7 +2062,7 @@ def print_and_save_performance_metrics_table(
     all_strategy_results: dict,
 ) -> None:
     """
-    Print a formatted performance table to stdout and save to Reports/.
+    Print a formatted performance table to stdout and save to reports/.
 
     Columns: CAGR%, Ann.Vol%, Sharpe (arith.mean), MaxDD%, Calmar, Ann.Cost%
     """
@@ -2112,8 +2112,8 @@ def print_and_save_performance_metrics_table(
         f"       ({all_metrics_rows[0][1]['total_trading_days']} trading days)"
     )
 
-    # Save to Reports/
-    report_output_path = os.path.join(REPORTS_DIR, "trading_performance_metrics.txt")
+    # Save to reports/
+    report_output_path = os.path.join(REPORTS_DIR, "trading-performance-metrics.txt")
     with open(report_output_path, "w", encoding="utf-8") as report_file:
         report_file.write("PORTFOLIO PERFORMANCE METRICS SUMMARY\n")
         report_file.write("Phase 2 — AdaHedge Algorithmic Trading Extension\n")

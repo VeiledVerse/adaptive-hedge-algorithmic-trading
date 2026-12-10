@@ -2,7 +2,7 @@
 Plan Phase/
 
 # ── Downloaded market data (re-fetchable, not source) ──────────────────────
-Datasets/
+data/
 
 # ── Python / Jupyter artifacts ──────────────────────────────────────────────
 __pycache__/
