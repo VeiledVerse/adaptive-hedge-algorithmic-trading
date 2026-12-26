@@ -962,7 +962,8 @@ def compute_net_positions_per_asset(
 
     Args:
         expert_weight_history : (T, K) or (T+1, K) — row t is used for day t.
-        expert_signal_matrix  : (T, K).
+        expert_signal_matrix  : (T, K). Each block of nine columns is one rule on
+                                the nine funds, in the order of SECTOR_ETF_TICKERS.
 
     Returns:
         (T, N_assets) — fraction of the portfolio, negative when short.
@@ -971,10 +972,9 @@ def compute_net_positions_per_asset(
     weighted_signals = (
         expert_weight_history[:total_number_of_return_days] * expert_signal_matrix
     )
-    return np.stack([
-        weighted_signals[:, EXPERT_ASSET_INDEX_ARRAY == asset_index].sum(axis=1)
-        for asset_index in range(NUMBER_OF_ASSETS_IN_BASKET)
-    ], axis=1)
+    return weighted_signals.reshape(
+        total_number_of_return_days, -1, NUMBER_OF_ASSETS_IN_BASKET
+    ).sum(axis=1)
 
 
 def compute_daily_transaction_costs_on_net_positions(

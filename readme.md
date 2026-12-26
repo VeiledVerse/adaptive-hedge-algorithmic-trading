@@ -18,5 +18,6 @@ pip install -r requirements.txt
 python code/adahedge.py                      # the algorithm, on coin flips
 python code/when_adapting_pays.py            # when it helps, and when it doesn't
 python code/portfolio_trading_backtest.py    # the 36 trading rules, on real prices
+python code/market_checks.py                 # was it bad luck?
 python -m unittest discover tests
 ```

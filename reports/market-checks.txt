@@ -1,0 +1,58 @@
+1. AdaHedge on the 36 rules, in years the backtest never traded
+                            a year    mean, after costs   mean, before costs
+   2001 to 2018              -6.1%         -5.9% ± 4.1%         -1.6% ± 4.1%
+   2019 to June 2026        -10.1%        -9.2% ± 12.3%        -4.0% ± 12.3%
+   The means are summed, not compounded, ± two standard errors.
+
+2. The promise in money, 2019 to June 2026, before costs, summed returns
+   One unit of loss is 10.4 points of return.
+   Lemma 4 lets AdaHedge end 97 points behind the best rule (9.38 units).
+   As the losses count it, AdaHedge ended 85 points behind (8.23 units).
+   In real returns it ended 108 points behind. Losses are cut off at ±5.2% a day,
+   and the best rule went beyond that on 22 days, for 25 points.
+
+3. More experts for AdaHedge to choose from. Return a year after costs, until June 2026
+   From 2019 and nine that hold cash: -10.5% a year, 5% of the weight on the nine
+   From 2019 and nine that hold a fund: +11.2% a year, 88% of the weight on the nine
+
+   started in                    the 36 rules     and nine that hold cash   and nine that hold a fund    buy-and-hold
+   2001                                 -7.3%                       -6.5%                        5.3%            8.9%
+   2002                                 -6.9%                       -6.8%                        3.4%            9.6%
+   2003                                 -7.3%                       -6.8%                        6.6%           11.1%
+   2004                                 -7.1%                       -6.8%                        3.5%           10.5%
+   2005                                 -7.8%                       -7.0%                        7.2%           10.5%
+   2006                                 -8.2%                       -7.6%                        7.7%           10.6%
+   2007                                 -8.9%                       -8.4%                        8.0%           10.5%
+   2008                                 -9.5%                       -8.9%                        7.7%           10.7%
+   2009                                 -8.3%                       -8.2%                       13.1%           14.0%
+   2010                                 -8.1%                       -7.1%                       12.8%           13.1%
+   2011                                 -7.9%                       -7.4%                       13.6%           13.0%
+   2012                                 -5.9%                       -5.9%                       15.3%           13.8%
+   2013                                 -6.9%                       -6.5%                       15.3%           13.5%
+   2014                                 -6.7%                       -6.2%                       14.7%           12.6%
+   2015                                 -7.3%                       -6.8%                       14.4%           12.3%
+   2016                                 -7.5%                       -7.7%                       15.1%           13.7%
+   2017                                 -7.7%                       -8.0%                       13.9%           13.4%
+   2018                                 -7.9%                       -8.3%                        9.7%           12.4%
+   2019                                -10.1%                      -10.5%                       11.2%           15.2%
+   2020                                -10.7%                      -10.8%                       -2.5%           13.0%
+   2021                                -10.4%                       -9.9%                       12.9%           14.3%
+   2022                                -11.1%                      -10.5%                        0.5%           10.5%
+   2023                                 -7.5%                       -6.9%                       13.8%           16.6%
+   2024                                 -8.1%                       -7.2%                        2.3%           16.4%
+   With the fund holders, AdaHedge beats buy-and-hold from 7 of 24 start years: 2011, 2012, 2013, 2014, 2015, 2016, 2017
+
+4. When each rule's loss includes the cost of its own trades, from 2019
+   without -10.1% a year, 5.2% of it costs
+   with    -9.7% a year, 4.1% of it costs
+
+5. The 2014 AdaHedge, without R_max, from 24 start dates in 2018 and 2019
+   2014: median -4.5% a year, from -8.0% to -2.2%
+   2011: median -9.4% a year, from -10.7% to -7.1%
+   The periods overlap almost completely, so this is close to one observation, not 24.
+
+6. The same Hedge on other experts, 2019 to June 2026: rate 1, loss -ln(1 + return)
+   On the nine funds it is buy-and-hold: the daily returns differ by at most 4e-16.
+   $1,000 on the nine funds, bought once: $2,882
+   $1,000 on the 36 rules, after costs:   $804
+   The best fund, XLK, made $6,394. On the funds, this Hedge never ends with less than a ninth of that, $710.
