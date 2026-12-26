@@ -31,12 +31,6 @@ REPORTS_OUTPUT_DIRECTORY = os.path.join(PROJECT_ROOT, "reports")
 os.makedirs(PLOTS_OUTPUT_DIRECTORY, exist_ok=True)
 os.makedirs(REPORTS_OUTPUT_DIRECTORY, exist_ok=True)
 
-print("="*72)
-print("  Adaptive Hedge Project")
-print(f"  Random seed : {GLOBAL_RANDOM_SEED}")
-print(f"  Plots saved : {PLOTS_OUTPUT_DIRECTORY}")
-print("="*72)
-
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  SECTION 1 -- SYNTHETIC LOSS GENERATORS
@@ -953,6 +947,12 @@ def main():
         K = 2 experts       (adversarial regime: two experts swap roles)
         φ = 2               (as in the paper's experiments)
     """
+    print("="*72)
+    print("  Adaptive Hedge Project")
+    print(f"  Random seed : {GLOBAL_RANDOM_SEED}")
+    print(f"  Plots saved : {PLOTS_OUTPUT_DIRECTORY}")
+    print("="*72)
+
     total_number_of_rounds       = 10_000
     number_of_experts_standard   = 4      # For stochastic and low-gap regimes
     phi                          = 2.0   # Segment decay factor

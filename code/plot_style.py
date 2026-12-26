@@ -18,12 +18,13 @@ GROUND    = "#FFFFFF"  # the report's paper, so a plot has no visible box there
 INK       = "#251D1F"  # titles, names, and the plain choice: a rate of 1, buy-and-hold
 SOFT_INK  = "#4B4245"  # axes, subtitles, limits
 RULE      = "#EBE6E7"  # grid
-RED       = "#C4122F"  # AdaHedge
+RED       = "#C4122F"  # AdaHedge, dashed for the 2014 version
 
 VIOLET    = "#9F75E1"  # knows the future: the post-hoc rate, the best expert
 BLUE      = "#1C50A7"  # the rate with the best guarantee, η*(T)
 TEAL      = "#11A68B"  # the lowest rate picked by hand
 OCHRE     = "#C17F21"  # a rate of 0.5
+PLUM      = "#673267"  # the simple rate that falls with time, √(8 ln K / t)
 GREY      = "#6B6266"  # doesn't learn, or many lines at once
 
 # AdaHedge under different costs: the higher, the darker.
