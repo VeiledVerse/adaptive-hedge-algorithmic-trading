@@ -91,12 +91,6 @@ def mean_and_error(daily_returns: np.ndarray) -> str:
     return f"{mean:+.1%} ± {two_errors:.1%}"
 
 
-def compute_r_max(expert_returns: np.ndarray, start: int) -> float:
-    """The size of a big day, from the days before the start only."""
-    past = expert_returns[backtest.BURN_IN_NUMBER_OF_TRADING_DAYS:start]
-    return float(np.percentile(np.abs(past), backtest.RETURN_BOUND_CLIPPING_PERCENTILE))
-
-
 def run_adahedge(
     positions: np.ndarray, returns: np.ndarray, start: int, end: int | None = None,
     returns_for_losses: np.ndarray | None = None,
@@ -107,7 +101,7 @@ def run_adahedge(
     returns_for_losses: what the learner sees, if that's not the plain returns.
     """
     seen = returns if returns_for_losses is None else returns_for_losses
-    r_max = compute_r_max(seen, start)
+    r_max = backtest.compute_r_max_from_past_returns(seen, start)
     losses = backtest.map_trading_returns_to_unit_interval_loss_matrix(seen[start:end], r_max)
     result = backtest.run_adahedge_trading_strategy(positions[start:end], returns[start:end], losses)
     return result | {"r_max": r_max}
@@ -253,7 +247,7 @@ def check_buy_and_hold_is_hedge(market: Market) -> None:
     funds = market.fund_returns[start:]
     ones = np.ones_like(funds)
     hedge_on_funds = backtest.run_hedge_fixed_rate_trading_strategy(
-        ones, funds, -np.log1p(funds), 1.0, "Hedge on the nine funds")
+        ones, funds, -np.log1p(funds), learning_rate_eta=1.0)
     holding = backtest.run_buy_and_hold_equal_weight_benchmark(funds)
     largest_difference = np.abs(
         hedge_on_funds["daily_gross_portfolio_return_rates"]
@@ -262,13 +256,13 @@ def check_buy_and_hold_is_hedge(market: Market) -> None:
 
     positions, returns = (x[start:] for x in market.experts())
     hedge_on_rules = backtest.run_hedge_fixed_rate_trading_strategy(
-        positions, returns, -np.log1p(returns), 1.0, "Hedge on the 36 rules")
+        positions, returns, -np.log1p(returns), learning_rate_eta=1.0)
     adahedge = run_adahedge(*market.experts(), start)
     best_fund = np.prod(1 + funds, axis=0)
 
     report("\n6. The same Hedge on other experts, 2019 to June 2026: rate 1, loss -ln(1 + return)")
-    report(f"   On the nine funds it is buy-and-hold: the daily returns differ by at most "
-           f"{largest_difference:.0e}.")
+    report(f"   On the nine funds it is buy-and-hold: the daily returns are the same to "
+           f"{int(-np.log10(largest_difference))} decimals.")
     # Hedge's weights follow the prices, so nothing is traded after the first day.
     report(f"   $1,000 on the nine funds, bought once: ${final_wealth(net_returns(holding)):,.0f}")
     report(f"   $1,000 on the 36 rules, after costs:   ${final_wealth(net_returns(hedge_on_rules)):,.0f}")

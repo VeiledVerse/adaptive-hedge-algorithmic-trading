@@ -1037,7 +1037,7 @@ def main():
 
     # ── Summary ───────────────────────────────────────────────────────────────
     print("\n" + "="*72)
-    print("  Phase 1 simulation COMPLETE.")
+    print("  Synthetic tests done.")
     print(f"  All plots saved to: {PLOTS_OUTPUT_DIRECTORY}")
     print("="*72)
 

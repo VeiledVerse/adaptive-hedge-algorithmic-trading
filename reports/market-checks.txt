@@ -52,7 +52,7 @@
    The periods overlap almost completely, so this is close to one observation, not 24.
 
 6. The same Hedge on other experts, 2019 to June 2026: rate 1, loss -ln(1 + return)
-   On the nine funds it is buy-and-hold: the daily returns differ by at most 4e-16.
+   On the nine funds it is buy-and-hold: the daily returns are the same to 15 decimals.
    $1,000 on the nine funds, bought once: $2,882
    $1,000 on the 36 rules, after costs:   $804
    The best fund, XLK, made $6,394. On the funds, this Hedge never ends with less than a ninth of that, $710.
