@@ -1,17 +1,25 @@
-PORTFOLIO PERFORMANCE METRICS SUMMARY
-Phase 2 — AdaHedge Algorithmic Trading Extension
-======================================================================================================================
-Strategy                                   CAGR%  Ann.Vol%  Sharpe*   MaxDD%   Calmar  Ann.Cost%
-----------------------------------------------------------------------------------------------------------------------
-AdaHedge (phi=2)                           -8.87     16.64   -0.475   -61.84    -0.14      4.504
-Hedge eta=0.05                             -1.83      7.03   -0.228   -25.16    -0.07      1.279
-Hedge eta=0.5                              -6.34     11.88   -0.491   -50.11    -0.13      3.075
-Hedge eta=eta*(T)                          -2.61      7.88   -0.296   -30.19    -0.09      1.561
+AdaHedge on 9 US sector ETFs, compared with 6 other strategies
+2019-01-03 to 2026-06-29, 1881 trading days, 10 basis points per trade
+==================================================================================================
+Strategy                                   CAGR%  Ann.Vol%   Sharpe   MaxDD%   Calmar  Ann.Cost%
+--------------------------------------------------------------------------------------------------
+AdaHedge (phi=2)                          -10.06     16.73   -0.550   -63.08    -0.16      5.194
+Hedge eta=0.05                             -2.14      7.06   -0.272   -25.67    -0.08      1.405
+Hedge eta=0.5                              -7.28     12.05   -0.566   -51.79    -0.14      3.595
+Hedge eta=eta*(T)                          -3.02      7.91   -0.348   -30.91    -0.10      1.744
 Buy-and-Hold EW                            15.23     18.53    0.858   -35.89     0.42      0.013
-Uniform CRP                                -1.31      6.42   -0.173   -21.65    -0.06      1.112
-Best Expert (Hindsight)                     1.26     25.07    0.174   -50.61     0.02      5.848
-======================================================================================================================
-Note: Sharpe (*) uses arithmetic mean of daily returns x 252 in the numerator,
-      NOT CAGR -- consistent with the rolling Sharpe plots. Risk-free rate = 0.
-      All strategies shifted equally by rf=0; do not quote absolute Sharpe as
-      standalone 'fund quality' claims. CAGR% = compound annual growth rate.
+Equal Weight (all 36)                      -1.56      6.46   -0.211   -21.96    -0.07      1.206
+Best Expert (Hindsight)                     1.48     25.10    0.183   -50.61     0.03      5.877
+==================================================================================================
+CAGR: the steady yearly growth that gives the same end result.
+Sharpe: average daily return x 252, divided by the volatility, with a risk-free rate
+of 0. Any higher rate would lower them all, the calm strategies most.
+
+Where AdaHedge's return comes from, in % a year (summed, not compounded)
+--------------------------------------------------------------------------------------------------
+Average of the 36 experts, before costs          -0.2   +- 4.7
+AdaHedge's weights instead of equal ones         -3.8   +- 9.4
+Trading costs                                    -5.2   +- 0.2
+Total                                            -9.2   +- 12.3
+--------------------------------------------------------------------------------------------------
++-: two standard errors. A part smaller than that could be chance.

@@ -1,5 +1,5 @@
 % ============================================================
-%  Online Learning - Adaptive Hedge
+%  No Regrets, Just Losses: Online Learning with Adaptive Hedge
 %  Machine Learning Project Report
 %  University of Milan, A.Y. 2025/26
 %  Instructor: Prof. Nicolo Cesa-Bianchi
@@ -31,25 +31,24 @@
 }
 
 % ---- Theorem environments -----------------------------------
-\newtheorem{theorem}{Theorem}
-\newtheorem{lemma}[theorem]{Lemma}
-\newtheorem{definition}[theorem]{Definition}
+% They keep the paper's numbers.
+\newtheorem*{lemmaone}{Lemma 1}
+\newtheorem*{lemmatwo}{Lemma 2}
+\newtheorem*{lemmafour}{Lemma 4}
+\newtheorem*{theoremfive}{Theorem 5}
+\newtheorem*{lemmasix}{Lemma 6}
 
 % ---- Math shorthands ----------------------------------------
-\newcommand{\E}{\mathbb{E}}
-\newcommand{\R}{\mathbb{R}}
 \newcommand{\wt}{\boldsymbol{w}_t}
 \newcommand{\bsl}{\boldsymbol{\ell}}
 \newcommand{\Lstar}{L_T^*}
 \newcommand{\Rhat}{R_{\mathrm{AdaHedge}}}
-\newcommand{\dt}{\delta_t(\eta)}
-\newcommand{\DT}{\Delta_T(\eta)}
-\newcommand{\bud}{b(\eta)}
 
 % ---- Title block --------------------------------------------
 \title{%
+  \textbf{No Regrets, Just Losses:} \\
   \textbf{Online Learning with Adaptive Hedge} \\[4pt]
-  {\large Assignment 1: Statistical Methods for Machine Learning} \\[2pt]
+  {\large Statistical Methods for Machine Learning} \\[2pt]
   {\normalsize University of Milan, A.Y.\ 2025/26}
 }
 \author{%
@@ -90,30 +89,26 @@
 
 % =============================================================
 \begin{abstract}
-Hedge is a classic algorithm for prediction with expert advice, but it needs a
-learning rate fixed in advance. Pick it wrong and the algorithm either reacts
-too slowly to an easy problem or too fast to a hard one. This report studies
-AdaHedge, which removes that requirement. It watches a quantity called the
-mixability gap and switches to a smaller rate once the gap uses up its budget.
-I implemented both algorithms from scratch in Python, built three synthetic
-loss sequences (stochastic, adversarial, and low-gap stochastic) following the
-setup in van Erven et al. (NeurIPS 2011), and compared AdaHedge against five
-fixed learning rates.
+Hedge learns which of several experts to trust, but its learning rate has to be
+fixed in advance. If the rate is too small, it learns slowly even when one expert is
+clearly better. If it's too large, some loss sequences make it pay again and
+again. AdaHedge (van Erven et al., 2011) sets the rate while it runs. It keeps
+track of what the current rate costs, in a quantity called the mixability gap,
+and halves the rate once a budget is used up. I implemented both algorithms
+from scratch in Python and compared AdaHedge with five fixed rates on three
+synthetic tests of 10{,}000 rounds.
 
-In the stochastic regime one expert is clearly better than the rest, so
-AdaHedge never needs to change its rate. It stays at $\eta=1$ for all
-10{,}000 rounds and ends with a regret of $2.28$, exactly matching fixed Hedge
-at $\eta=1$. In the adversarial regime, where the best expert swaps halfway
-through, AdaHedge again uses a single rate the whole time and ends well
-inside its worst-case bound: regret $1.72$ against a bound of $313.13$
-(Theorem~5). The low-gap regime is the interesting one. The gap between
-experts is only $0.01$, so AdaHedge needs five segments before it settles
-down. Its final regret is $60.06$, slightly worse than plain fixed Hedge at
-$\eta=1.0$ or $\eta=0.5$ on this run. That is not a bug and not a broken
-guarantee: Theorem~5 only promises AdaHedge stays under $440.49$ here, and it
-does, with room to spare. It is simply a reminder that a constant-regret
-guarantee describes the worst case. It does not promise a win against every
-other method on every single run.
+When one expert is clearly the best, AdaHedge keeps its first rate and ends
+with a regret of $2.28$, the same as the best fixed rate. When two experts swap
+roles halfway, it matches the best fixed rate again, with $1.72$. When the best
+expert is only $0.01$ better than the others, AdaHedge resets four times and
+ends at $60.06$, while a fixed rate of $1$ ends at $35.42$. Its regret always
+stays below the limit of the paper's Lemma~4, which is $3.70$, $1.91$ and
+$90.61$ in the three tests.
+
+A fixed rate of $1$ does at least as well as AdaHedge in all three. What AdaHedge
+adds is a guarantee for every loss sequence, and none of these three is hard
+enough to need it.
 \end{abstract}
 
 \clearpage
@@ -126,148 +121,157 @@ other method on every single run.
 
 \subsection{The Online Learning Setup}
 
-We consider the \emph{prediction with expert advice} framework.  Time unfolds in
-discrete rounds $t = 1, 2, \ldots, T$.  At the start of each round, the learner
-chooses a probability distribution $\wt = (w_t^1, \ldots, w_t^K)$ over $K$
-experts.  The environment then reveals a loss vector
-$\bsl_t = (\ell_t^1, \ldots, \ell_t^K) \in [0,1]^K$, and the
-learner incurs the expected loss
+In \emph{prediction with expert advice}, a learner plays rounds
+$t = 1, 2, \ldots, T$. At the start of each round it spreads its trust over $K$
+experts, as a probability distribution $\wt = (w_t^1, \ldots, w_t^K)$. Then the
+losses of all experts are revealed, $\bsl_t = (\ell_t^1, \ldots, \ell_t^K) \in
+[0,1]^K$, and the learner pays their weighted average:
 \[
   \wt \cdot \bsl_t = \sum_{k=1}^{K} w_t^k \, \ell_t^k.
 \]
-There is no probabilistic model for the losses. The sequence can even be
-chosen by an adversary who wants the learner to fail.
+Nothing is assumed about where the losses come from. An adversary who wants the
+learner to fail may choose them.
 
-After $T$ rounds, expert $k$ has accumulated loss $L_T^k = \sum_{t=1}^T \ell_t^k$.
-The learner wants to minimise its \emph{regret}:
+After $T$ rounds, expert $k$ has a total loss of $L_T^k = \sum_{t=1}^T \ell_t^k$.
+The learner is judged by its \emph{regret}, which is how much more it lost than the
+best single expert:
 \begin{equation}
   \label{eq:regret}
   R(T) = \sum_{t=1}^T \wt \cdot \bsl_t \;-\; \Lstar,
   \qquad \Lstar = \min_{1 \le k \le K} L_T^k.
 \end{equation}
-Regret is how much worse the learner does than the single best expert in
-hindsight. A sub-linear guarantee, $R(T) = o(T)$, means the learner catches
-up to the best expert on average as $T$ grows.
+If the regret grows more slowly than $T$, the learner's average loss catches up with
+the best expert's. The comparison is always with one expert for the
+whole game. A player who switches experts at the right moment can have a
+negative regret.
 
 \subsection{The Hedge Algorithm}
 
-The Hedge algorithm (Freund and Schapire, 1997) assigns weights to experts
-proportionally to their exponentiated cumulative losses.  Starting from a uniform
-prior $w_1^k = 1/K$, the weight update after round $t$ is:
+Hedge (Freund and Schapire, 1997) starts with equal weights, $w_1^k = 1/K$, and
+gives an expert less weight the more it has lost:
 \begin{equation}
   \label{eq:hedge_update}
   w_{t+1}^k = \frac{\exp(-\eta \, L_t^k)}{\sum_{k'} \exp(-\eta \, L_t^{k'})},
   \qquad \eta > 0.
 \end{equation}
-The parameter $\eta$ is called the \emph{learning rate}.  A large $\eta$ makes
-the algorithm react sharply to differences in cumulative losses, which helps when
-one expert is clearly better than the rest.  A small $\eta$ keeps the distribution
-closer to uniform, which is safer in adversarial settings where no single expert
-is reliably good.
+The \emph{learning rate} $\eta$ says how strongly it reacts. With a large
+$\eta$, a small lead is enough to get almost all the weight. With a small $\eta$,
+the weights stay close to equal for a long time.
 
-The key regret bound for Hedge follows from bounding the log of the normalisation
-constant.  When $T$ is known in advance and $\eta$ is set to
-$\eta^*(T) = \sqrt{8 \ln K / T}$, the resulting regret satisfies
+If $T$ is known in advance, the rate $\eta^*(T) = \sqrt{8 \ln K / T}$ gives
 \begin{equation}
   \label{eq:hedge_bound}
-  R_{\mathrm{Hedge}}(T) \le \sqrt{\tfrac{T \ln K}{2}}.
+  R_{\mathrm{Hedge}}(T) \le \sqrt{\tfrac{T \ln K}{2}}
 \end{equation}
-This bound is worst-case optimal, up to constants, over every possible loss
-sequence. But it never gets better just because the sequence turns out to be
-easy. If $\Lstar$ were known ahead of time, setting
-$\eta^*(L^*) = \ln\!\left(1 + \sqrt{2\ln K / \Lstar}\right)$ gives the tighter
-bound $\sqrt{2 \Lstar \ln K} + \ln K$. The problem is that neither $T$ nor
-$\Lstar$ is known before the game starts.
+for every possible loss sequence, and no algorithm can improve on the growth
+$\sqrt{T \ln K}$ in the worst case. If the loss $\Lstar$ of the best expert is known in advance, the
+rate $\eta^*(L^*) = \ln\!\left(1 + \sqrt{2\ln K / \Lstar}\right)$ gives
+$\sqrt{2 \Lstar \ln K} + \ln K$ (Cesa-Bianchi and Lugosi, 2006).
 
-This is the real difficulty: a fixed rate has to guess how hard the sequence
-will be before seeing a single loss. That is what an adaptive method should
-fix.
+Both rates have the same two problems. They need a number that nobody has before
+the game starts. And they're chosen for the worst case, so they stay small even
+when one expert is clearly better than the rest.
 
 \subsection{The Mixability Gap}
 
-Van Erven et al. (2011) define a quantity called the \emph{mixability gap}. It
-measures, round by round, how much harder the real loss is to handle than the
-loss of an ideal predictor. The per-round mixability gap at rate $\eta$ is:
+Lemmas and theorems in this report keep the numbers they have in van Erven et
+al.\ (2011). The paper measures what a learning rate costs with the
+\emph{mixability gap}. In round $t$ it is
 \begin{equation}
   \label{eq:mixgap}
   \delta_t(\eta)
     = \wt(\eta) \cdot \bsl_t
-    \;+\; \frac{1}{\eta} \ln\!\left(\wt(\eta) \cdot e^{-\eta \bsl_t}\right).
+    \;-\; \left(-\frac{1}{\eta} \ln\!\left(\wt(\eta) \cdot e^{-\eta \bsl_t}\right)\right).
 \end{equation}
-The term being subtracted equals $(1/\eta)\ln(Z_t/Z_{t-1})$, where $Z_t$ is the
-normalising constant of the weights after round $t$. This is the loss of the
-Aggregating Pseudo-Algorithm, an idealised strategy that lower-bounds any
-prediction method. Two properties of the mixability gap matter here:
+The first term is what Hedge pays. The term being subtracted is what an idealised
+learner would pay, one that mixes the experts better than a real one can. It
+equals $-(1/\eta)\ln(Z_t/Z_{t-1})$, where $Z_t = \sum_k \exp(-\eta L_t^k)$. So
+over all rounds it adds up to $-(1/\eta) \ln (Z_T/K)$, which is at least
+$\Lstar$ and at most $\Lstar + (\ln K)/\eta$. This splits the regret of Hedge into
+two costs:
+\begin{equation}
+  \label{eq:two_costs}
+  R_{\mathrm{Hedge}}(T) \;\le\;
+    \underbrace{\Delta_T(\eta)}_{\text{grows if } \eta \text{ is too large}}
+    \;+\;
+    \underbrace{\frac{\ln K}{\eta}}_{\text{grows if } \eta \text{ is too small}},
+  \qquad \Delta_T(\eta) = \sum_{t=1}^T \delta_t(\eta).
+\end{equation}
+The second cost is known from the start. The first one can be measured while the game
+runs, and AdaHedge is built on that. The paper bounds it in three ways:
 
-\begin{lemma}[Lemma~1, van Erven et al.\ 2011]
-  \label{lem:hoeffding}
-  For any $t$ and $\eta > 0$:
-  \[
-    0 \le \delta_t(\eta) \le \eta/8.
-  \]
-\end{lemma}
+\begin{lemmaone}
+  For any $t$ and $\eta > 0$: \; $0 \le \delta_t(\eta) \le \eta/8$.
+\end{lemmaone}
 
-\begin{lemma}[Lemma~2, van Erven et al.\ 2011]
-  \label{lem:lstar}
-  For any $T$ and $\eta \in (0,1]$:
-  \[
-    \Delta_T(\eta) \le \frac{\eta \Lstar + \ln K}{e - 1},
-  \]
-  where $\Delta_T(\eta) = \sum_{t=1}^T \delta_t(\eta)$.
-\end{lemma}
+\begin{lemmatwo}
+  For any $T$ and $\eta \in (0,1]$: \;
+  $\displaystyle \Delta_T(\eta) \le \frac{\eta \Lstar + \ln K}{e - 1}$.
+\end{lemmatwo}
 
-This lemma ties the cumulative gap to the best expert's performance. It is
-the key step behind AdaHedge's worst-case guarantees.
+\begin{lemmasix}
+  For any $t$ and $\eta \in (0,1]$: \;
+  $\delta_t(\eta) \le (e-2)\,\eta \left(1 - w_t^*(\eta)\right)$, where
+  $w_t^*(\eta) = \max_k w_t^k(\eta)$ is the largest weight.
+\end{lemmasix}
 
-\subsection{The Budget and the Segment Reset}
+Lemma~6 is why easy sequences are cheap. Once one expert has almost all the
+weight, a round costs almost nothing.
 
-The core idea of AdaHedge is to run Hedge at a fixed rate $\eta$ until the
-cumulative mixability gap $\Delta_t(\eta)$ reaches a budget:
+\subsection{The Budget and the Reset}
+
+AdaHedge runs Hedge with a rate $\eta$ until the mixability gap has used up a
+budget:
 \begin{equation}
   \label{eq:budget}
   b(\eta) = \left(\frac{1}{\eta} + \frac{1}{e-1}\right) \ln K.
 \end{equation}
-Once the budget is consumed, a new \emph{segment} begins: the weights are reset
-to uniform and the learning rate is divided by a factor $\phi > 1$.  The first
-segment starts at $\eta_1 = 1$, giving the sequence
-$\eta_1 = 1,\; \eta_2 = 1/\phi,\; \eta_3 = 1/\phi^2, \ldots$
+Then it starts a new \emph{segment}: all weights go back to $1/K$, and the rate
+is divided by a factor $\phi > 1$. The first segment uses $\eta_1 = 1$, so the
+rates are $1,\; 1/\phi,\; 1/\phi^2, \ldots$
 
-\begin{theorem}[Theorem~5, van Erven et al.\ 2011]
-  \label{thm:adahedge_main}
-  After $T$ rounds, AdaHedge with decay factor $\phi > 1$ satisfies:
+The budget is a little more than the other cost, $(\ln K)/\eta$. A segment
+therefore ends soon after the first cost in~(\ref{eq:two_costs}) overtakes the
+second. Both costs are then limited, and the number of segments alone limits the
+regret:
+
+\begin{lemmafour}
+  If AdaHedge has started $m$ segments after $T$ rounds, then
+  \[
+    \Rhat(T) \;<\; 2 \ln K \, \frac{\phi^m - 1}{\phi - 1}
+      \;+\; m \left( \frac{\ln K}{e-1} + \frac{1}{8} \right).
+  \]
+\end{lemmafour}
+
+It follows from what's above. In a segment with rate $\eta$, the mixability gap
+stays below $b(\eta) + \eta/8$, because the last round adds at most
+$\eta/8$ (Lemma~1). Adding the $(\ln K)/\eta$ of~(\ref{eq:two_costs}) gives less
+than $2 (\ln K)/\eta + (\ln K)/(e-1) + 1/8$ per segment. The sum over all
+segments is the lemma.
+
+Lemma~4 needs $m$, which is known only after the run. Lemma~2 limits how large $m$
+can get, and that gives a guarantee in terms of $\Lstar$:
+
+\begin{theoremfive}
+  AdaHedge with $\phi > 1$ satisfies
   \[
     \Rhat(T)
       \le \frac{\phi\sqrt{\phi^2 - 1}}{\phi - 1}
             \sqrt{\frac{4}{e-1} \Lstar \ln K}
         \;+\; O\!\left(\ln(\Lstar + 2) \ln K\right).
   \]
-\end{theorem}
+\end{theoremfive}
 
-Since $\Lstar \le T$, this bound is never worse than $O(\sqrt{T \ln K})$. That
-matches the worst-case optimal rate of Hedge.
+Since $\Lstar \le T$, the regret grows at most like $\sqrt{T \ln K}$. That is the
+growth of a Hedge that knows $T$, reached without knowing it. The paper leaves
+the constant of the second term open, so Theorem~5 gives no number to compare a
+run with. In the experiments I use Lemma~4.
 
-The bound in Theorem~\ref{thm:adahedge_main} does better on easy sequences too.
-If one expert is consistently better than the rest, the cumulative loss gap
-grows linearly, the Hedge posterior for the best expert converges to 1, and
-the mixability gap shrinks to zero. Once the gap is small enough, the
-cumulative gap never reaches the budget again, so AdaHedge never opens a new
-segment. Lemma~6 of the paper says this formally:
-
-\begin{lemma}[Lemma~6, van Erven et al.\ 2011]
-  \label{lem:posterior}
-  For any $t$ and $\eta \in (0,1]$:
-  \[
-    \delta_t(\eta) \le (e-2)\eta \left(1 - w_t^*(\eta)\right),
-  \]
-  where $w_t^*(\eta) = \max_k w_t^k(\eta)$ is the weight of the current leading expert.
-\end{lemma}
-
-As $w_t^* \to 1$, the per-round gap vanishes. This leads to Theorem~9 of the
-paper. Suppose the best expert's expected loss is smaller than every other
-expert's by a gap $\alpha > 0$. Then, with high probability, AdaHedge opens
-only a bounded number of segments, so $\Rhat(T) = O(K + \log(1/\delta))$. The
-regret is therefore \emph{constant} in $T$. Fixed-rate Hedge cannot do better
-than $O(\sqrt{T \ln K})$ in this same setting.
+The last result is about easy sequences. Theorem~9 assumes that the losses are independent over the rounds, and that one expert's expected loss is lower than every
+other's by at least $2\alpha$ in each round. Then, with probability at least
+$1-\delta$, AdaHedge starts a limited number of segments, however long the game
+is. Its regret is $O(K + \log(1/\delta))$, a constant in $T$. Hedge tuned to $T$ doesn't
+have this property: its cost $(\ln K)/\eta^*(T)$ grows with $\sqrt{T}$.
 
 % =============================================================
 \section{Methodology}
@@ -275,81 +279,79 @@ than $O(\sqrt{T \ln K})$ in this same setting.
 
 \subsection{Implementation from Scratch}
 
-Both algorithms are implemented from scratch in a single Python script (\texttt{code/adahedge.py}) using only NumPy and Matplotlib.
+Both algorithms are in one Python script, \texttt{code/adahedge.py}, which uses
+only NumPy and Matplotlib.
 
-\paragraph{Hedge with fixed learning rate.}
-To prevent cumulative floating-point drift, weights are computed from total losses each round using the log-sum-exp trick:
+\paragraph{Hedge with a fixed learning rate.}
+The weights are computed from the total losses in every round:
 \[
   w_{t+1}^k = \frac{\exp(-\eta L_t^k - c)}{\sum_{k'} \exp(-\eta L_t^{k'} - c)},
-  \qquad c = \max_{k'} (-\eta L_t^{k'}),
+  \qquad c = \max_{k'} (-\eta L_t^{k'}).
 \]
-where $c$ is a shift that keeps all exponents non-positive.  This is
-mathematically exact since $c$ cancels in the ratio.
+The shift $c$ cancels in the fraction, so the result is exact. Without it, all the
+exponentials become $0$ once the losses are large, and the fraction is $0/0$.
 
 \paragraph{AdaHedge.}
-For AdaHedge, the mixability gap is computed stably using the log-partition ratio identity:
+The mixability gap needs the logarithm of a weighted sum. The code gets it from
 \begin{equation}
   \label{eq:logZ_identity}
   \ln\!\left(\wt(\eta) \cdot e^{-\eta \bsl_t}\right)
   = \ln Z_t - \ln Z_{t-1},
+  \qquad Z_t = \sum_k \exp(-\eta S_t^k),
 \end{equation}
-Here $Z_t = \sum_k \exp(-\eta S_t^k)$, and $S_t^k$ is expert $k$'s cumulative
-loss within the current segment. Both log-partition values come from a stable
-log-sum-exp applied directly to the segment losses. This way the code never
-takes the logarithm of a single weight. That matters because a single weight
-underflows to $0$ after about 710 rounds at $\eta = 1$ in float64, and the log
-of that is $-\infty$. The cached value $\ln Z_{t-1}$ is just updated to
-$\ln Z_t$ each round, at no extra cost.
+where $S_t^k$ is the loss of expert $k$ within the current segment. This way it
+never takes the logarithm of a single weight. A single weight can become
+exactly $0$: at $\eta = 1$, double precision has no number small enough once an
+expert is $746$ losses behind. In the second test, one falls $1{,}994$ behind.
 
-At the start of each segment, three things happen: the segment losses $S^k$
-reset to zero (the same as resetting weights to uniform $1/K$), the learning
-rate is divided by $\phi = 2$, and the budget is recalculated from
-equation~(\ref{eq:budget}).
+A new segment sets all $S^k$ to $0$, divides the rate by $\phi = 2$ and
+computes the new budget with~(\ref{eq:budget}).
 
 \subsection{Reproducibility}
 
-A global seed of 777 is fixed via \texttt{numpy.random.default\_rng(777)} and passed explicitly to all generators, guaranteeing identical results on every run.
+All random losses come from one generator, \texttt{numpy.random.default\_rng(777)}.
+Every run of the script gives the same losses, the same plots and the same
+numbers, and it prints the results quoted in Section~\ref{sec:empirical}. Each test
+is run once, with this one seed, so small differences between algorithms can be
+chance.
 
 \subsection{Synthetic Loss Generators}
 
-Three synthetic regimes were designed to test different aspects of the theory.
+All losses are $0$ or $1$, and all tests have $T = 10{,}000$ rounds. The length, the
+number of experts and $\phi = 2$ follow the experiments of the paper. The
+three loss sequences are my own.
 
 \paragraph{Stochastic regime.}
-$T = 10{,}000$ rounds, $K = 4$ experts.  Expert~0 draws losses from
-$\mathrm{Bernoulli}(0.3)$ and experts 1--3 from $\mathrm{Bernoulli}(0.5)$.
-The gap $\alpha = 0.2$ is large, so by the law of large numbers the cumulative
-loss gap $L_t^k - L_t^{0}$ grows linearly in $t$ for all $k \neq 0$.
-Theorem~9 predicts constant regret for AdaHedge in this regime.
+$K = 4$. Expert~0 draws from $\mathrm{Bernoulli}(0.3)$ and the other three from
+$\mathrm{Bernoulli}(0.5)$. The expected gap is $0.2$, so Theorem~9 applies with
+$\alpha = 0.1$ and predicts a regret that stops growing.
 
 \paragraph{Adversarial regime.}
-$T = 10{,}000$ rounds, $K = 2$ experts.  For $t \le 5{,}000$, Expert~0 draws from
-$\mathrm{Bernoulli}(0.3)$ and Expert~1 from $\mathrm{Bernoulli}(0.7)$.  At $t = 5{,}001$
-the roles swap. The best expert in hindsight ends up with mean loss 0.5, so this sequence is hard. Theorem~5 predicts $O(\sqrt{T \ln K})$ worst-case regret for AdaHedge here.
+$K = 2$. In the first $5{,}000$ rounds Expert~0 draws from $\mathrm{Bernoulli}(0.3)$
+and Expert~1 from $\mathrm{Bernoulli}(0.7)$. Then they swap. No expert is better
+in every round, so Theorem~9 doesn't apply, and only the worst-case guarantee is left.
 
 \paragraph{Low-gap stochastic regime.}
-$T = 10{,}000$ rounds, $K = 4$ experts.  Expert~0 draws from
-$\mathrm{Bernoulli}(0.49)$ and experts 1--3 from $\mathrm{Bernoulli}(0.50)$.
-The gap is only $\alpha = 0.01$, so convergence of the best expert's posterior
-is slow.  The conditions of Theorem~9 still apply but the constant is much
-larger.  A fixed-rate Hedge with $\eta^*(T)$ optimised for the worst case uses
-$\eta = 0.0333$, which is far too small to detect such a narrow gap.
+$K = 4$. Expert~0 draws from $\mathrm{Bernoulli}(0.49)$ and the other three from
+$\mathrm{Bernoulli}(0.50)$. Theorem~9 applies with $\alpha = 0.005$, but its
+constant grows roughly like $1/\alpha^2$, so it is about $400$ times larger than in the first test.
 
 \subsection{Algorithms Compared}
 
-For each regime, AdaHedge ($\phi = 2$) is compared against five fixed-rate Hedge
-variants:
+AdaHedge with $\phi = 2$ runs against five fixed rates:
 \begin{itemize}[leftmargin=1.5em]
-  \item $\eta = 0.1$ (conservative: slow to adapt, near-uniform weights)
-  \item $\eta = 0.5$ (moderate)
-  \item $\eta = 1.0$ (aggressive: fast but unstable in adversarial settings)
-  \item $\eta^*(T) = \sqrt{8 \ln K / T}$ (worst-case optimal for $T$ rounds)
-  \item $\eta^*(L^*) = \ln(1 + \sqrt{2 \ln K / \Lstar})$ (post-hoc optimal; requires knowing $\Lstar$)
+  \item $\eta = 0.1$, $\eta = 0.5$ and $\eta = 1$;
+  \item $\eta^*(T) = \sqrt{8 \ln K / T}$, with the best guarantee for $T$ rounds;
+  \item $\eta^*(L^*) = \ln(1 + \sqrt{2 \ln K / \Lstar})$, the \emph{post-hoc}
+        rate, which is cheating: it needs the loss of the best expert before the game starts.
 \end{itemize}
-These five span the full range from too cautious to too aggressive, plus the
-two rates that theory says are correct. The regret plots also show one
-reference curve, plotted as a dashed grey line: the Hedge worst-case envelope
-$\sqrt{t \ln K / 2} + \ln K$. It includes the extra $\ln K$ term so that
-AdaHedge's empirical regret sits cleanly below it at every round.
+Two simpler players put the numbers in perspective. One keeps equal weights and never
+learns. The other follows the leader: it always plays the expert with the lowest
+loss so far.
+
+The dashed grey line in the regret plots is $\sqrt{t \ln K / 2}$, the limit for a Hedge
+tuned to exactly $t$ rounds. No single rate is tuned to every $t$, so a fixed
+rate may cross the line early on without breaking any theorem.
 
 % =============================================================
 \section{Empirical Analysis}
@@ -365,9 +367,9 @@ AdaHedge's empirical regret sits cleanly below it at every round.
   \subfloat[Cumulative regret\label{fig:stoch_regret}]{%
     \includegraphics[width=0.48\textwidth]{../figures/stochastic-cumulative-regret.png}}
   \caption{%
-    Stochastic regime: Expert~0 $\sim \mathrm{Bernoulli}(0.3)$,
-    Experts~1--3 $\sim \mathrm{Bernoulli}(0.5)$, $T=10{,}000$, $K=4$.
-    AdaHedge quickly identifies Expert~0 and achieves near-constant regret.
+    Stochastic regime. AdaHedge finds Expert~0 almost at once, and its regret
+    stops growing. The two smallest rates pay about $20$ times as much before they
+    get there.
   }
   \label{fig:stochastic}
 \end{figure}
@@ -376,36 +378,27 @@ AdaHedge's empirical regret sits cleanly below it at every round.
   \centering
   \includegraphics[width=0.58\textwidth]{../figures/stochastic-learning-rate-decay.png}
   \caption{%
-    AdaHedge learning rate decay in the stochastic regime.
-    AdaHedge never leaves its initial rate $\eta = 1$. The mixability gap
-    never uses up the budget $b(1) \approx 2.19$, so only one segment runs
-    for the whole 10{,}000 rounds.
+    AdaHedge's learning rate in the stochastic regime. The mixability gap never
+    uses up the first budget, $b(1) \approx 2.19$, so the rate stays at $1$.
   }
   \label{fig:stoch_eta}
 \end{figure}
 
-The stochastic regime is where AdaHedge does best. Expert~0 has a 0.2
-advantage in mean loss. By round 10,000 the loss gap between Expert~0 and the
-rest is roughly $0.2 \times 10{,}000 = 2{,}000$. Figure~\ref{fig:stoch_regret}
-shows AdaHedge's regret levelling off within the first few hundred rounds. It
-stays flat after that. The final regret is $2.28$, constant in $T$, just as
-Theorem~9 predicts.
+By the end, Expert~0 has lost $2{,}978$ times and the others between $4{,}931$ and
+$5{,}068$ times. AdaHedge notices quickly: from round $24$ on, Expert~0 has more
+than $99\%$ of the weight. After that a round costs almost nothing
+(Lemma~6). The regret reaches its final value of $2.28$ within the first $200$
+rounds and stays there, as Theorem~9 predicts. The limit from Lemma~4, with one
+segment, is $3.70$.
 
-Fixed Hedge at $\eta=1.0$ lands on the exact same regret, $2.28$. That is not
-a coincidence. AdaHedge never leaves $\eta=1$ in this regime, so with a
-single segment its weight updates are identical to fixed Hedge at $\eta=1$.
-At the other end, $\eta^*(T)=0.0333$ does much worse, with regret $42.70$.
-This rate is tuned for the worst possible sequence over the whole horizon, so
-it is too cautious to make use of a 0.2 gap. The post-hoc rate,
-$\eta^*(L^*)=0.0301$, does no better even though it gets to look at $\Lstar$
-in hindsight: its regret is $47.19$, about $45$ more than AdaHedge.
+Hedge with $\eta=1$ has exactly the same regret. AdaHedge starts with that
+rate, never changes it here, and so it is the same algorithm.
 
-The learning rate plot (Figure~\ref{fig:stoch_eta}) is just a flat line.
-AdaHedge opens one segment and never changes $\eta$ again. With a gap this
-big, the leading expert's posterior weight converges to 1 within a few dozen
-rounds. By Lemma~\ref{lem:posterior}, the per-round mixability gap then drops
-to almost zero almost right away, long before the budget $b(1)\approx 2.19$
-runs out. So the algorithm never has a reason to reset.
+The two rates that come from theory do much worse. $\eta^*(T)=0.0333$ ends at $42.70$
+and the post-hoc rate $\eta^*(L^*)=0.0301$ at $47.19$. Both were chosen to make a
+worst-case limit small, and this sequence is far from the worst case. Keeping
+equal weights would cost $1{,}513$, so every rate learns a lot. Following the
+leader does best, with $1.08$.
 
 \subsection{Adversarial Regime}
 
@@ -417,10 +410,9 @@ runs out. So the algorithm never has a reason to reset.
   \subfloat[Cumulative regret\label{fig:adv_regret}]{%
     \includegraphics[width=0.48\textwidth]{../figures/adversarial-cumulative-regret.png}}
   \caption{%
-    Adversarial regime: best expert swaps at $t = T/2$.
-    $T = 10{,}000$, $K = 2$.  All algorithms show growing regret.
-    The dashed reference line is the corrected bound $\sqrt{t\ln K/2} + \ln K$;
-    AdaHedge stays below it everywhere.
+    Adversarial regime: the best expert swaps at $t = T/2$. The losses rise faster
+    after the swap (a), but the regret stays flat (b), because the best single
+    expert suffers just as much.
   }
   \label{fig:adversarial}
 \end{figure}
@@ -429,36 +421,33 @@ runs out. So the algorithm never has a reason to reset.
   \centering
   \includegraphics[width=0.58\textwidth]{../figures/adversarial-learning-rate-decay.png}
   \caption{%
-    AdaHedge learning rate in the adversarial regime.  The rate stays near 1
-    for most of the run, indicating that the mixability gap is large and the
-    algorithm correctly identifies this as a hard sequence.
+    AdaHedge's learning rate in the adversarial regime. It stays at $1$, as the
+    first budget is never used up.
   }
   \label{fig:adv_eta}
 \end{figure}
 
-No algorithm can escape $O(\sqrt{T \ln K})$ regret here in general, and the
-results confirm that. Figure~\ref{fig:adv_regret} shows every algorithm's
-regret growing over time. The dashed line is the corrected bound
-$\sqrt{t\ln K/2}+\ln K$. AdaHedge's curve stays below it at every round and
-ends at $1.72$, well inside the more specific Theorem~5 bound of $313.13$ at
-$T=10{,}000$.
+AdaHedge ends with a regret of $1.72$, just below the $1.91$ that Lemma~4 allows
+for one segment. It never resets, so it is again the same as Hedge with $\eta=1$.
 
-AdaHedge opens exactly one segment for the whole run. Figure~\ref{fig:adv_eta}
-shows the learning rate sitting flat at $1$ the entire time. This is the
-right behaviour: in a hard sequence the budget fills up slowly, since
-Bernoulli losses rarely come close to the Hoeffding bound on the gap.
+This looks like a fast recovery from the swap, but there is none. At round $5{,}000$, Expert~0
+leads by $1{,}994$ losses. The weights follow the totals, so they stay with Expert~0 until that
+lead is gone, and that takes $4{,}988$ of the $5{,}000$ rounds that
+are left. Until then, AdaHedge plays the worse expert. It loses $1{,}480$ in the
+first half and $3{,}515$ in the second. A player who switches at the swap
+loses $2{,}999$ in total.
 
-There is a kink in the loss curve around round $5{,}000$, visible in
-Figure~\ref{fig:adv_loss}. That is where Expert~0's loss rate jumps from 0.3
-to 0.7. Any algorithm that had shifted weight onto Expert~0 takes a hit right
-there. AdaHedge does not break down, though. At $\eta=1$ its weights stay
-spread out enough that probability mass shifts back to Expert~1 within a few
-hundred rounds.
+The regret doesn't show this, because it compares AdaHedge with the
+best single expert. Expert~1 loses $4{,}993$ in total and Expert~0 loses
+$5{,}000$, so whoever stays with either one looks fine. Equal weights have a
+regret of only $3.50$, and following the leader has $1.00$. Measured by regret,
+this test is easy.
 
-Fixed Hedge at $\eta=1.0$ does about as well as AdaHedge here, since both run
-at almost the same rate. The slower rates, $\eta=0.1$ and $\eta=0.5$, build up
-regret more gently at first but never catch the swap. The worst-case rate
-$\eta^*(T)$ is so small it barely tells the two experts apart at all.
+The small rates lose some ground at the start, while they are still finding
+Expert~0: $\eta^*(T)$, which is $0.0235$ for two experts, climbs to $29.82$, and
+$\eta^*(L^*) = 0.0165$ climbs to $42.32$. In the last few hundred rounds they win
+it back. The lead of Expert~0 is melting by then, and small rates move their
+weight to Expert~1 before it is gone. They end at $4.06$ and $4.10$.
 
 \subsection{Low-Gap Stochastic Regime}
 
@@ -470,11 +459,9 @@ $\eta^*(T)$ is so small it barely tells the two experts apart at all.
   \subfloat[Cumulative regret\label{fig:lowgap_regret}]{%
     \includegraphics[width=0.48\textwidth]{../figures/low-gap-cumulative-regret.png}}
   \caption{%
-    Low-gap stochastic regime: Expert~0 $\sim \mathrm{Bernoulli}(0.49)$,
-    Experts~1--3 $\sim \mathrm{Bernoulli}(0.50)$, $T = 10{,}000$, $K = 4$.
-    AdaHedge needs five segments to settle on a rate. Several fixed-$\eta$
-    baselines end up with lower regret on this run. AdaHedge still stays
-    well inside its theoretical guarantee (Theorem~5).
+    Low-gap stochastic regime. The losses look the same (a). The regret shows that
+    $\eta=1$ and $\eta=0.5$ settle on Expert~0 after about $3{,}000$ rounds, while AdaHedge
+    keeps paying (b).
   }
   \label{fig:lowgap}
 \end{figure}
@@ -483,61 +470,42 @@ $\eta^*(T)$ is so small it barely tells the two experts apart at all.
   \centering
   \includegraphics[width=0.58\textwidth]{../figures/low-gap-learning-rate-decay.png}
   \caption{%
-    AdaHedge learning rate in the low-gap regime.  The rate decays more slowly
-    than in the stochastic case, reflecting that Expert~0 is harder to identify
-    when the gap is only 0.01.
+    AdaHedge's learning rate in the low-gap regime. All four resets happen in the
+    first $1{,}797$ rounds.
   }
   \label{fig:lowgap_eta}
 \end{figure}
 
-The low-gap regime is the most useful of the three. It shows the gap between
-an adaptive method and a fixed one, on a problem that is easy in theory but
-hard to spot in practice.
+This is the only test in which AdaHedge changes its rate. While the experts are
+close, the weights stay mixed, and every round uses up some of the budget. It
+resets at rounds $43$, $195$, $558$ and $1{,}797$, and the rate goes from
+$1$ to $0.5$, $0.25$, $0.125$ and $0.0625$.
 
-Figure~\ref{fig:lowgap_regret} shows the worst-case-tuned rates struggling the
-most. $\eta^*(T)=0.0333$ gets regret $58.17$, and $\eta^*(L^*)=0.0235$ gets
-$62.91$. Both are almost blind to a gap this small, since they were tuned for
-a much harder sequence. What is a bit surprising is that the simple, aggressive
-rates do better here. $\eta=1.0$ gets the lowest regret of all six methods on
-this run, $35.42$, followed by $\eta=0.5$ at $36.78$ and $\eta=0.1$ at $42.25$.
+It ends with a regret of $60.06$, which is $70\%$ more than the $35.42$ of a fixed rate of
+$1$. Every fixed rate except the post-hoc one does better. The regret of the five
+segments shows where it comes from: $3.34$, $2.94$, $9.54$, $1.11$ and $43.13$.
+At each reset, AdaHedge forgets what it has learned. Its last segment starts
+from equal weights with a rate of $0.0625$. That is too slow to find a gap of
+$0.01$ in the $8{,}204$ rounds that are left.
 
-AdaHedge's final regret is $60.06$. That is worse than every fixed rate except
-the post-hoc one, and even a little worse than the worst-case rate
-$\eta^*(T)$. This does not break the theory. Theorem~5 only promises AdaHedge
-stays under $440.49$ here, and $60.06$ is well inside that. Here is what
-happens: with a gap this small ($\alpha=0.01$), AdaHedge spends its first
-five segments resetting to uniform weights and starting over. By the time it
-settles on $\eta=0.0625$, that rate is already more careful than even the
-$\eta=0.1$ baseline. It is too careful to catch a $0.01$ gap over the roughly
-$8{,}200$ rounds that are left.
+Equal weights have a regret of $69.50$ here, so AdaHedge does only a little better
+than not learning at all. The gap adds up to about $100$ losses in the whole game,
+and chance typically moves the difference between two experts by about $70$. Expert~0 falls
+behind for the last time in round $2{,}890$. After that, $\eta=1$ and $\eta=0.5$,
+which trust a leader quickly, pay almost nothing more.
 
-The lesson here is simple. A constant-regret guarantee is about the worst
-case, no matter how big its constant is. It does not promise a win against
-every other method on one specific run. The constant behind Theorem~9 also
-grows fast as $\alpha$ shrinks: it scales roughly as $O(1/\alpha^2)$, through
-the number of segments $m^*$, which itself grows like $\log_\phi(1/\alpha^2)$.
-Here $\alpha=0.01$ is twenty times smaller than the $\alpha=0.2$ from the
-stochastic regime, so this constant is much bigger too.
-
-Figure~\ref{fig:lowgap_eta} shows exactly this. AdaHedge walks through five
-segments, $\eta$ going $1, 0.5, 0.25, 0.125$, then $0.0625$. All five changes
-happen in the first $1{,}800$ rounds. After that the rate never moves again
-for the remaining $8{,}200$ rounds. The gap is small, so the mixability gap
-per round shrinks more slowly than in the stochastic case. That means more
-resets, and more time, before the algorithm lands on a rate that stops using
-up its budget.
+None of this breaks the theory. Lemma~4 allows $90.61$ for five segments.
+Theorem~9 promises that the regret stops growing at some point, but for a gap
+this small that point can be far beyond $10{,}000$ rounds.
 
 \subsection{Summary of Results}
 
-Table~\ref{tab:summary} collects the final cumulative regret for AdaHedge and
-the five Hedge variants across all three regimes.
-
-\begin{table}[h]
+\begin{table}[!ht]
   \centering
   \small
-  \caption{Final cumulative regret at $t = 10{,}000$, re-run directly from the
-  submitted code with seed 777 (exact console output, not read off a plot).
-  $K=4$ in the stochastic and low-gap columns, $K=2$ in the adversarial column.}
+  \caption{Final regret after $10{,}000$ rounds, as printed by
+  \texttt{code/adahedge.py} with seed 777. $K=2$ in the adversarial test and $K=4$ in
+  the other two.}
   \label{tab:summary}
   \begin{tabular}{lrrr}
     \toprule
@@ -546,40 +514,37 @@ the five Hedge variants across all three regimes.
     AdaHedge ($\phi = 2$)              & $2.28$  & $1.72$ & $60.06$ \\
     Hedge $\eta = 0.1$                  & $14.92$ & $3.67$ & $42.25$ \\
     Hedge $\eta = 0.5$                  & $3.70$  & $2.36$ & $36.78$ \\
-    Hedge $\eta = 1.0$                  & $2.28$  & $1.72$ & $35.42$ \\
-    Hedge $\eta^*(T)$, worst-case       & $42.70$ & $4.06$ & $58.17$ \\
+    Hedge $\eta = 1$                    & $2.28$  & $1.72$ & $35.42$ \\
+    Hedge $\eta^*(T)$                   & $42.70$ & $4.06$ & $58.17$ \\
     Hedge $\eta^*(L^*)$, post-hoc       & $47.19$ & $4.10$ & $62.91$ \\
-    AdaHedge bound (Thm.~5, at $t=T$)   & $343.98$ & $313.13$ & $440.49$ \\
-    Fixed-Hedge envelope $\sqrt{T\ln K/2}$ & $83.26$ & $58.87$ & $83.26$ \\
+    \midrule
+    Equal weights, never learning       & $1{,}513.00$ & $3.50$ & $69.50$ \\
+    Following the leader                & $1.08$ & $1.00$ & $36.50$ \\
+    \midrule
+    Limit for AdaHedge (Lemma~4)        & $3.70$ & $1.91$ & $90.61$ \\
+    Limit for Hedge $\eta^*(T)$, $\sqrt{T\ln K/2}$ & $83.26$ & $58.87$ & $83.26$ \\
     \bottomrule
   \end{tabular}
 \end{table}
 
-A few patterns stand out. No single fixed rate works well in all three
-regimes. The worst-case rate $\eta^*(T)$ does fine in the adversarial case,
-since it was built for exactly that kind of sequence, but it is one of the
-worst performers in the two stochastic regimes. On the other hand, $\eta=1.0$
-is the best fixed rate in both stochastic regimes, but it loses to the more
-careful rates in the adversarial case.
+A rate of $1$ is the best of the five fixed rates in all three tests
+(Table~\ref{tab:summary}). AdaHedge
+starts with it, so it matches the best fixed rate in the two tests where it never
+resets. In the third it moves away from it and pays for that.
 
-AdaHedge does not need to know which regime it is in ahead of time. In the
-stochastic regime, and in the adversarial swap too, it matches the best fixed
-rate exactly, without ever seeing the sequence in advance. The low-gap regime
-breaks this pattern on this specific run: several fixed rates beat AdaHedge
-here, even though its theoretical bound (Theorem~5) still holds with plenty
-of room to spare. This is the clearest example in this report that a
-constant-regret guarantee is a worst-case statement, not a promise to win
-every comparison.
+The post-hoc rate is the worst of the five every time, although it knows the loss
+of the best expert in advance. It makes a worst-case limit as small as
+possible, and that's a different goal from a small regret on one given sequence.
 
-The post-hoc rate $\eta^*(L^*)$ needs to know $\Lstar$ before the game
-starts, which is not a fair advantage for a real algorithm to have. AdaHedge
-still beats it clearly in the stochastic regime ($2.28$ vs $47.19$) and stays
-close behind it in the adversarial regime ($1.72$ vs $4.10$). In the low-gap
-regime, AdaHedge is the only method that beats the post-hoc rate at all
-($60.06$ vs $62.91$), though it still loses to the plainer fixed rates
-$\eta=1.0, 0.5, 0.1$ there. So AdaHedge usually keeps up with a rate that
-gets to cheat, without ever being told $\Lstar$ or $T$ in advance. It just
-does not guarantee a win every single time.
+The limits of Lemma~4 are close to what happened: AdaHedge used $62\%$, $90\%$
+and $66\%$ of them.
+
+These tests don't show why anyone would need AdaHedge, because no sequence here
+punishes a high rate. Such sequences exist. If two experts take turns losing, Hedge
+with $\eta=1$ keeps moving its weight to the one that loses next. It pays the same
+amount every two rounds, so its regret grows with $T$. AdaHedge lowers
+its rate on such a sequence, and Theorem~5 keeps its regret at the order of
+$\sqrt{T \ln K}$.
 
 % =============================================================
 \section*{References}
@@ -589,8 +554,9 @@ does not guarantee a win every single time.
 \begin{enumerate}[label={[\arabic*]}, leftmargin=2em, itemsep=2pt, parsep=0pt, topsep=4pt]
   \item Tim van Erven, Peter D.\ Gr\"{u}nwald, Wouter M.\ Koolen, and Steven de Rooij.
         \textit{Adaptive Hedge}.
-        NeurIPS 2011.
-        \texttt{https://arxiv.org/abs/1110.1877}
+        In \textit{Advances in Neural Information Processing Systems}~24,
+        pages 1656--1664, 2011.
+        \url{https://arxiv.org/abs/1110.6416}
   \item Nicol\`{o} Cesa-Bianchi and G\'{a}bor Lugosi.
         \textit{Prediction, Learning, and Games}.
         Cambridge University Press, 2006.

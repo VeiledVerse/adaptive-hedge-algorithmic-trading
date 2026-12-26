@@ -4,34 +4,35 @@
   Machine Learning (Nicolò Cesa-Bianchi)
   University of Milan, A.Y. 2025/26
 
-  Extends the AdaHedge engine into a quantitative portfolio strategy using 
-  real-world US Sector ETF data.
+  Lets AdaHedge trade: it spreads money over 36 simple trading rules on nine US
+  sector funds, and is compared with six other strategies.
 
   Design philosophy:
-    • Experts are Traders/Position Allocators, not Forecasters.
+    • Experts are traders: they take positions, they don't forecast prices.
     • Each expert e = (strategy × asset) outputs a continuous position
       signal s_t^e in [-1, 1] representing long/short exposure.
     • Daily trading return: tradingReturn_t^e = s_t^e · r_t^{asset(e)}.
-    • The affine loss mapping l = (R_max - ret)/(2R_max) ensures that
-      minimising cumulative loss == maximising cumulative trading return.
-    • The Hedge/AdaHedge functions are imported WITHOUT modification.
+    • The loss is l = (R_max - ret)/(2R_max), so the expert with the lowest
+      total loss is the one with the highest total return.
+    • The Hedge/AdaHedge functions come from adahedge.py, unchanged.
 
   Key design notes:
-    • tanh signal transform with annual expanding-window recalibration
-      (avoids look-ahead; prevents COVID/rate-hike saturation).
-    • R_max uses the 99.5th percentile of |return| to prevent one March-2020
-      tail day from compressing all other days' losses toward 0.5.
-    • Transaction costs are post-hoc on NET position changes only
-      (cost-aware online learning is a different theoretical problem;
-       see the design note in SECTION 6).
-    • Sharpe ratios computed with risk-free rate = 0. The zero-rate
-      assumption inflates absolute Sharpe numbers during 2022–23
-      (T-Bill ~4-5%), but the shift is EQUAL across all strategies,
-      so relative comparisons remain valid.
+    • The nine funds' prices from December 1998 on. 1999-2018 is only used to
+      set scales; trading runs from January 2019 to June 2026.
+    • tanh signal transform, rescaled every 252 days from past data only.
+    • R_max, the size of a "big day" in the loss mapping, is the 99.5th
+      percentile of |return| before 2019, and never changes after that.
+      The percentile keeps a single crash day from squeezing the losses of
+      all other days toward 0.5.
+    • Transaction costs are charged on NET position changes, and the learner
+      never sees them (see the design note in SECTION 6).
+    • Sharpe ratios use a risk-free rate of 0. A higher one would lower them
+      all, but not equally: by rate / volatility, so the calmest strategies
+      lose most.
 
-  Reference: 
+  Reference:
     • "Adaptive Hedge" — van Erven et al., NeurIPS 2011.
-    • "Prediction, Learning, and Games" — Nicolò Cesa-Bianchi & Gábor Lugosi, 2006.  
+    • "Prediction, Learning, and Games" — Nicolò Cesa-Bianchi & Gábor Lugosi, 2006.
 ================================================================================
 """
 
@@ -43,6 +44,7 @@ import yfinance as yf
 from adahedge import (
     run_hedge_fixed_learning_rate,
     run_adahedge_algorithm,
+    compute_adahedge_regret_limit,
 )
 import matplotlib
 matplotlib.use("Agg")
@@ -94,7 +96,7 @@ NUMBER_OF_STRATEGY_TYPES = len(ALL_STRATEGY_TYPES)    # 4
 # Total experts = strategies × assets = 4 × 9 = 36
 TOTAL_NUMBER_OF_EXPERTS = NUMBER_OF_STRATEGY_TYPES * NUMBER_OF_ASSETS_IN_BASKET
 
-# Build expert index lookup tables (used everywhere for broadcasting)
+# For each expert: its name, its fund and its strategy.
 expert_label_list             = []
 expert_asset_index_list       = []
 expert_strategy_index_list    = []
@@ -109,44 +111,44 @@ EXPERT_ASSET_INDEX_ARRAY      = np.array(expert_asset_index_list,    dtype=int)
 EXPERT_STRATEGY_INDEX_ARRAY   = np.array(expert_strategy_index_list, dtype=int)
 
 # ── Data date range ────────────────────────────────────────────────────────────
-DATA_DOWNLOAD_START_DATE = "2019-01-01"
+# The nine funds started trading on 22 December 1998. Everything before 2019 is
+# only used to set scales. The backtest trades from TRADING_START_DATE on.
+DATA_DOWNLOAD_START_DATE = "1998-12-01"
+TRADING_START_DATE       = "2019-01-01"
 DATA_DOWNLOAD_END_DATE   = "2026-06-30"
 
 # ── Signal calibration ─────────────────────────────────────────────────────────
-# We use the first 252 trading days (1 year) as a warm-up period to calculate
-# typical indicator values. We recompute these scales every 252 days using an
-# expanding window of past data. This prevents us from using future data and
-# helps the strategy adapt when markets become highly volatile (like in 2020 or 2022).
+# The first 252 trading days (1999) are a warm-up to learn how large each
+# indicator usually is. After that the scales are recomputed every 252 days from
+# all past data, so they follow volatile years like 2008 or 2020 without ever
+# using a future price.
 BURN_IN_NUMBER_OF_TRADING_DAYS      = 252
 CALIBRATION_UPDATE_INTERVAL_IN_DAYS = 252
 
 # ── Transaction cost configuration ────────────────────────────────────────────
-# We set a base fee of 10 basis points (0.1%) for every trade. To see how
-# transaction costs affect our strategy's performance, we run backtests across
-# different cost levels: 0% (free), 0.05% (5 bp), 0.1% (10 bp), and 0.25% (25 bp).
+# 10 basis points (0.1%) of the amount traded. The sweep repeats the backtest at
+# 0, 5, 10 and 25, to show how much of the result is costs.
 TRANSACTION_COST_BASE_COEFFICIENT = 0.001
 TRANSACTION_COST_SWEEP_LEVELS     = [0.0, 0.0005, 0.001, 0.0025]   # {0, 5, 10, 25 bp}
 
 # ── Loss mapping R_max ─────────────────────────────────────────────────────────
-# We clip daily returns at the 99.5th percentile instead of using the absolute maximum.
-# This prevents a single extreme market day (like the March 2020 crash) from shrinking
-# all other daily losses close to 0.5, which would make it hard for AdaHedge to tell
-# the difference between good and bad trades.
+# R_max says how large a "big day" is. A learner in January 2019 could only know
+# that from earlier years, so it comes from 1999-2018 and stays fixed.
+# The 99.5th percentile instead of the maximum: one crash day would push all
+# other losses close to 0.5, and AdaHedge could hardly tell experts apart.
 RETURN_BOUND_CLIPPING_PERCENTILE = 99.5
 
 # ── Portfolio initialisation ───────────────────────────────────────────────────
-# We start the backtest with an initial capital of $1000.0.
+# Dollars.
 INITIAL_PORTFOLIO_WEALTH_DOLLARS = 1000.0
 
 # ── Rolling Sharpe window ──────────────────────────────────────────────────────
-# We calculate the rolling Sharpe ratio over a window of 60 trading days (about 3 months)
-# to see how risk-adjusted performance changes over time.
+# About 3 months.
 ROLLING_SHARPE_WINDOW_SIZE_IN_DAYS = 60
 
 # ── Risk-free rate for Sharpe ──────────────────────────────────────────────────
-# We assume the risk-free return rate is 0. This is done to simplify calculations.
-# While it slightly inflates the Sharpe ratios when interest rates are high, the
-# effect is the same for all strategies, so the relative comparisons remain fair.
+# Assumed to be 0, to keep it simple. A higher rate lowers each Sharpe ratio by
+# rate / volatility, so by more for calm strategies.
 ANNUAL_RISK_FREE_RATE = 0.0
 DAILY_RISK_FREE_RATE  = ANNUAL_RISK_FREE_RATE / 252.0
 
@@ -182,9 +184,9 @@ plt.rcParams.update({
 })
 
 # ── Benchmark colour palette ───────────────────────────────────────────────────
-COLOR_ADAHEDGE        = "#F72585"    # Hot magenta   — hero algorithm
+COLOR_ADAHEDGE        = "#F72585"    # Hot magenta   — the one to follow
 COLOR_BUYHOLD_EW      = "#06D6A0"    # Emerald teal  — passive baseline
-COLOR_BEST_EXPERT     = "#FFD166"    # Golden yellow — hindsight oracle
+COLOR_BEST_EXPERT     = "#FFD166"    # Golden yellow — known only afterwards
 COLOR_UNIFORM_CRP     = "#4CC9F0"    # Icy cyan      — equal-weight reference
 COLOR_HEDGE_CONSERV   = "#B5E48C"    # Sage green    — eta=0.05 (very conservative)
 COLOR_HEDGE_MODERATE  = "#FF9F1C"    # Warm amber    — eta=0.5
@@ -195,7 +197,7 @@ BENCHMARK_COLOR_MAP = {
     "AdaHedge (phi=2)":        COLOR_ADAHEDGE,
     "Buy-and-Hold EW":         COLOR_BUYHOLD_EW,
     "Best Expert (Hindsight)": COLOR_BEST_EXPERT,
-    "Uniform CRP":             COLOR_UNIFORM_CRP,
+    "Equal Weight (all 36)":   COLOR_UNIFORM_CRP,
     "Hedge eta=0.05":          COLOR_HEDGE_CONSERV,
     "Hedge eta=0.5":           COLOR_HEDGE_MODERATE,
     "Hedge eta=eta*(T)":       COLOR_HEDGE_WORST,
@@ -227,12 +229,18 @@ def _save_plot_to_directory(figure_handle, filename_without_extension: str) -> N
 #  SECTION 2 — DATA ACQUISITION
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _covers_calibration_years(price_dataframe: pd.DataFrame) -> bool:
+    """True if the prices start in the first month asked for, not years later."""
+    latest_accepted_start = pd.Timestamp(DATA_DOWNLOAD_START_DATE) + pd.Timedelta(days=31)
+    return len(price_dataframe) > 0 and price_dataframe.index[0] <= latest_accepted_start
+
+
 def download_or_load_etf_adjusted_close_prices() -> tuple[np.ndarray, pd.DatetimeIndex]:
     """
     Download daily adjusted-close prices for all 9 sector ETFs via yfinance.
     Caches the result to data/etf-daily-prices.csv to avoid re-downloading
-    on subsequent runs.  If the cache file is present and contains all 9 tickers,
-    it is loaded directly.
+    on subsequent runs.  The cache is used if it has all 9 tickers and starts in
+    1998. An older cache that starts in 2019 is downloaded again.
 
     Args:
         None (uses global constants DATA_DOWNLOAD_START_DATE, DATA_DOWNLOAD_END_DATE,
@@ -254,7 +262,7 @@ def download_or_load_etf_adjusted_close_prices() -> tuple[np.ndarray, pd.Datetim
         all_tickers_present = all(
             ticker in cached_price_dataframe.columns for ticker in SECTOR_ETF_TICKERS
         )
-        if all_tickers_present:
+        if all_tickers_present and _covers_calibration_years(cached_price_dataframe):
             ordered_price_dataframe = cached_price_dataframe[SECTOR_ETF_TICKERS]
             print(
                 f"  [DATA] {len(ordered_price_dataframe)} rows | "
@@ -262,7 +270,7 @@ def download_or_load_etf_adjusted_close_prices() -> tuple[np.ndarray, pd.Datetim
                 f"{ordered_price_dataframe.index[-1].date()}"
             )
             return np.array(ordered_price_dataframe.values), pd.DatetimeIndex(ordered_price_dataframe.index)
-        print("  [DATA] Cache is incomplete — re-downloading ...")
+        print("  [DATA] Cache misses a fund or the years before 2019, downloading again ...")
 
     print(
         f"\n  [DATA] Downloading from yfinance: {', '.join(SECTOR_ETF_TICKERS)}"
@@ -273,18 +281,17 @@ def download_or_load_etf_adjusted_close_prices() -> tuple[np.ndarray, pd.Datetim
         tickers=SECTOR_ETF_TICKERS,
         start=DATA_DOWNLOAD_START_DATE,
         end=DATA_DOWNLOAD_END_DATE,
-        auto_adjust=True,               #Returns prices already adjusted for splits and dividends
+        auto_adjust=True,               # prices corrected for splits and dividends
         progress=False,
         threads=False,
     )
 
-    # Check if download was successful
     if raw_downloaded_data is None or raw_downloaded_data.empty:
         raise ValueError(
             f"Failed to download data from yfinance for tickers: {SECTOR_ETF_TICKERS}"
         )
 
-    # Extract adjusted close prices, handling both flat and MultiIndex columns.
+    # yfinance returns two header rows (field, ticker) for several tickers.
     if isinstance(raw_downloaded_data.columns, pd.MultiIndex):
         level_zero_labels = raw_downloaded_data.columns.get_level_values(0).unique().tolist()
         if "Close" in level_zero_labels:
@@ -300,18 +307,23 @@ def download_or_load_etf_adjusted_close_prices() -> tuple[np.ndarray, pd.Datetim
         # Single-ticker download (should not happen here, but handled for safety)
         price_dataframe = raw_downloaded_data[SECTOR_ETF_TICKERS]
 
-    # Forward-fill small gaps (e.g., ETFs trading on different holiday schedules)
+    # If a fund has no price on a day, keep its last one.
     price_dataframe = price_dataframe.ffill()
 
-    # Drop any remaining NaN rows (typically the very first row if data starts
-    # on different dates for different ETFs)
+    # Days before the last fund started have no price to keep.
     rows_before_drop = len(price_dataframe)
     price_dataframe  = price_dataframe.dropna()
     rows_dropped     = rows_before_drop - len(price_dataframe)
     if rows_dropped > 0:
         print(f"  [DATA] Dropped {rows_dropped} leading NaN row(s) after forward-fill")
 
-    # Cache to disk for subsequent runs
+    if not _covers_calibration_years(price_dataframe):
+        raise ValueError(
+            f"Prices start on {price_dataframe.index[0].date()}, but the scales need "
+            f"them from {DATA_DOWNLOAD_START_DATE} on. Run it again: Yahoo may have "
+            f"sent an incomplete answer."
+        )
+
     price_dataframe.to_csv(cache_file_path)
     print(
         f"  [DATA] Cached -> {cache_file_path}\n"
@@ -350,11 +362,10 @@ def _compute_tanh_scale_parameter_from_indicator_history(
     """
     Compute the tanh scaling parameter: scale = 1 / std(indicator_values).
 
-    Rationale: setting scale = 1/std means that a 1-standard-deviation indicator
-    move maps to tanh(1) ~= 0.76 — using most of the [-1, 1] output range
-    without saturating on typical moves, while still saturating at extremes.
+    An indicator one standard deviation from zero becomes tanh(1) ~= 0.76. So
+    usual values use most of [-1, 1], and only extreme ones get close to its ends.
 
-    Falls back to fallback_scale if std is near zero (degenerate indicator).
+    Returns fallback_scale if the indicator never moved (std near 0).
     """
     indicator_standard_deviation = float(np.std(indicator_values_seen_so_far))
     if indicator_standard_deviation < 1e-10:
@@ -372,24 +383,21 @@ def compute_signals_for_single_asset_with_expanding_window_calibration(
 
     LOOK-AHEAD GUARANTEE
     Price indexing convention:
-        prices[t] = adjusted close price at the END of calendar day t.
+        prices[t] = adjusted close price at the END of trading day t.
         return[t] = (prices[t+1] - prices[t]) / prices[t]  for t = 0 … T-1.
 
-    The SIGNAL for return day t (0-indexed) uses prices[0 … t] only
-    (price_index = t), i.e., it sees the close BEFORE today's return
-    is realised.  No signal ever reads prices[t+1] or beyond.
+    The SIGNAL for return day t uses prices[0 … t] only, so it never sees the
+    price that decides its return. It does assume you can still trade at the
+    close the signal is computed from.
 
     EXPANDING-WINDOW CALIBRATION
     The tanh scale parameter (= 1/std(indicator)) is computed at day
     BURN_IN_NUMBER_OF_TRADING_DAYS using all indicator values 0 … t-1,
-    then re-computed every CALIBRATION_UPDATE_INTERVAL_IN_DAYS days
-    (expanding window — never looks forward).
+    then re-computed every CALIBRATION_UPDATE_INTERVAL_IN_DAYS days, each
+    time from all days so far.
 
-    This prevents the 2019-only burn-in from freezing scales at a
-    low-volatility baseline: the 2020 COVID crash and 2022 rate-hike
-    shock both sharply expand indicator std, and the annual recalibration
-    adapts the scale downward so signals do NOT saturate near ±1 for
-    months at a time.
+    Recomputing matters: 2008 and 2020 made the indicators far larger than usual,
+    and a scale frozen in a calm year would leave the signals stuck near +-1.
 
     Args:
         adjusted_close_prices           : shape (T+1,) — prices[0] through prices[T].
@@ -400,7 +408,7 @@ def compute_signals_for_single_asset_with_expanding_window_calibration(
               Values are NaN where indicator history is insufficient.
     """
     total_days_of_returns = total_number_of_return_days
-    prices                = adjusted_close_prices         # alias for clarity
+    prices                = adjusted_close_prices
 
     # Output arrays: NaN = "no signal yet" (will be replaced by 0 in backtest)
     signals_by_strategy = {strategy: np.full(total_days_of_returns, np.nan)
@@ -420,11 +428,11 @@ def compute_signals_for_single_asset_with_expanding_window_calibration(
 
     # ── Pre-compute raw indicator values (no calibration yet) ──────────────────
     for return_day_index in range(total_days_of_returns):
-        # price_index = return_day_index: the closing price BEFORE today's return
+        # The last closing price before this day's return.
         price_index = return_day_index
 
         # ── Strategy 1: Momentum ──────────────────────────────────────────────
-        # Raw indicator: 20-day log price return.
+        # Raw indicator: 20-day price return.
         # Signal direction: positive momentum -> long (tanh positive)
         if price_index >= MOMENTUM_LOOKBACK_IN_DAYS:
             lookback_price  = prices[price_index - MOMENTUM_LOOKBACK_IN_DAYS]
@@ -482,24 +490,19 @@ def compute_signals_for_single_asset_with_expanding_window_calibration(
                 signals_by_strategy[STRATEGY_BREAKOUT][return_day_index] = 0.0
 
     # ── Apply expanding-window tanh calibration ────────────────────────────────
-    # We update the scaling factor of our indicators at regular checkpoints:
-    #   1. First calibration: after the 1-year warm-up period (day 252).
-    #   2. Annual updates: every 252 days after that.
-    # At each checkpoint, we calculate the standard deviation using all data collected
-    # since the beginning (expanding window). This ensures we never look ahead.
-    # Before the first checkpoint, we use a default scale of 1.0.
+    # The scales are set on day 252 and again every 252 days, each time from all
+    # days before. Until day 252 the scale is 1.0, which makes the momentum and
+    # trend signals tiny, so main() never trades or calibrates on those days.
     current_momentum_tanh_scale   = 1.0
     current_mean_rev_tanh_scale   = 1.0
     current_crossover_tanh_scale  = 1.0
 
-    # The next checkpoint where scales will be updated
     next_calibration_checkpoint_day = BURN_IN_NUMBER_OF_TRADING_DAYS
 
     for return_day_index in range(total_days_of_returns):
 
-        # Check if we have reached a calibration checkpoint
         if return_day_index == next_calibration_checkpoint_day:
-            # Collect all valid (non-NaN) indicator values BEFORE today
+            # All values BEFORE today, without the empty first days.
             valid_momentum_history = raw_momentum_indicator_values[:return_day_index]
             valid_momentum_history = valid_momentum_history[~np.isnan(valid_momentum_history)]
 
@@ -509,7 +512,7 @@ def compute_signals_for_single_asset_with_expanding_window_calibration(
             valid_crossover_history = raw_crossover_indicator_values[:return_day_index]
             valid_crossover_history = valid_crossover_history[~np.isnan(valid_crossover_history)]
 
-            # Update scales (require at least 10 valid observations)
+            # A standard deviation of fewer than 10 values says little.
             if len(valid_momentum_history) >= 10:
                 current_momentum_tanh_scale = (
                     _compute_tanh_scale_parameter_from_indicator_history(valid_momentum_history)
@@ -525,14 +528,14 @@ def compute_signals_for_single_asset_with_expanding_window_calibration(
 
             next_calibration_checkpoint_day += CALIBRATION_UPDATE_INTERVAL_IN_DAYS
 
-        # Apply calibrated tanh transforms for the three tanh-based strategies
+        # Breakout is already in [-1, 1], so only the other three need tanh.
         if not np.isnan(raw_momentum_indicator_values[return_day_index]):
             signals_by_strategy[STRATEGY_MOMENTUM][return_day_index] = np.tanh(
                 current_momentum_tanh_scale * raw_momentum_indicator_values[return_day_index]
             )
 
         if not np.isnan(raw_mean_reversion_indicator_values[return_day_index]):
-            # Negative sign: mean reversion -> buy when price is BELOW the mean
+            # Negative sign: buy when the price is BELOW its mean.
             signals_by_strategy[STRATEGY_MEANREV][return_day_index] = np.tanh(
                 -current_mean_rev_tanh_scale * raw_mean_reversion_indicator_values[return_day_index]
             )
@@ -549,9 +552,7 @@ def build_full_expert_signal_matrix(price_matrix: np.ndarray) -> np.ndarray:
     """
     Build the complete (T, K) expert signal matrix for all 36 experts.
 
-    For each asset, calls compute_signals_for_single_asset_... and stacks
-    the results by expert index.  NaN signals (warm-up period) are replaced
-    with 0.0 — the neutral "no position" action.
+    While an expert has too little history for a signal, it gets 0: no position.
 
     Args:
         price_matrix : shape (T+1, N_assets) — adjusted close prices.
@@ -578,7 +579,6 @@ def build_full_expert_signal_matrix(price_matrix: np.ndarray) -> np.ndarray:
         for strategy_index, strategy_name in enumerate(ALL_STRATEGY_TYPES):
             expert_index = strategy_index * NUMBER_OF_ASSETS_IN_BASKET + asset_index
             raw_signal_array = signals_for_this_asset[strategy_name]
-            # Replace NaN with 0 (no position during warm-up)
             expert_signal_matrix[:, expert_index] = np.where(
                 np.isnan(raw_signal_array), 0.0, raw_signal_array
             )
@@ -633,9 +633,9 @@ def compute_loss_mapping_return_bound(
     """
     Compute R_max for the affine loss mapping, with percentile clipping.
 
-    See the design note in SECTION 0 for the rationale behind clipping.
-    Both the global maximum and the percentile-clipped value are printed
-    so the caller can inspect whether a single tail event is dominating.
+    Pass only returns from BEFORE the first traded day. R_max from the traded
+    days would tell the learner how large their moves are going to be.
+    compute_r_max_from_past_returns() picks the right days.
 
     Returns:
         (global_r_max, clipped_r_max) — both positive floats.
@@ -655,6 +655,24 @@ def compute_loss_mapping_return_bound(
         f"  [R_MAX]  -> Using {clipping_percentile}th-pctile R_max    = {clipped_r_max*100:.4f}%"
     )
     return global_r_max, clipped_r_max
+
+
+def compute_r_max_from_past_returns(
+    expert_trading_return_matrix: np.ndarray,
+    first_trading_day_index: int,
+) -> float:
+    """
+    R_max from the days between the warm-up year and the first traded day.
+
+    Args:
+        expert_trading_return_matrix : (T_all, K), all days since 1998.
+        first_trading_day_index      : row of the first day the backtest trades.
+    """
+    calibration_returns = expert_trading_return_matrix[
+        BURN_IN_NUMBER_OF_TRADING_DAYS:first_trading_day_index
+    ]
+    _, clipped_r_max = compute_loss_mapping_return_bound(calibration_returns)
+    return clipped_r_max
 
 
 def map_trading_returns_to_unit_interval_loss_matrix(
@@ -678,16 +696,13 @@ def map_trading_returns_to_unit_interval_loss_matrix(
         Since T/2 is a constant shared by ALL experts, and 1/(2·R_max) > 0:
             argmin_e Sum_t l_t^e  ==  argmax_e Sum_t tradingReturn_t^e   ∎
 
-        This equivalence is EXACT regardless of:
-          • Varying daily volatility (R_max is a fixed global constant).
-          • Asset-specific baseline volatilities (same R_max for all assets).
-        The choice of global vs asset-specific R_max shifts the LOSS RANGE
-        assigned to each asset's returns, but does not change the argmax
-        or the loss ordering among experts trading the same asset.
+        This needs ONE R_max for all assets and days. With a separate R_max per
+        asset, the sums would be scaled differently, and the expert with the
+        lowest loss might no longer have the highest return.
 
-    Note on tail clipping: when using the percentile-clipped R_max,
-        returns beyond ±R_max are clipped to l in {0, 1} (saturation).
-        The proof still holds for the non-saturating days (the vast majority).
+    Note on tail clipping: returns beyond ±R_max become a loss of exactly 0 or 1,
+        so the proof is exact only for days without such a return. main()
+        checks that the best expert by loss is also the best by return.
 
     Args:
         expert_trading_return_matrix : (T, K).
@@ -703,7 +718,7 @@ def map_trading_returns_to_unit_interval_loss_matrix(
     raw_mapped_losses = (
         (maximum_return_bound - expert_trading_return_matrix) / (2.0 * maximum_return_bound)
     )
-    # Clip to [0, 1]: only activates for tail-event days with |return| > R_max
+    # Only changes days with |return| > R_max.
     return np.clip(raw_mapped_losses, 0.0, 1.0)
 
 
@@ -717,21 +732,21 @@ def run_all_automated_verification_tests() -> None:
 
     Tests:
         1. Return-to-loss mapping: argmin(loss) = argmax(return), full rank preserved.
-        2. Convexity: combined expert signal stays in [-1, 1].
-        3. Look-ahead guardrail: signals at day t unaffected by prices[T].
-        4. Transaction cost no-double-counting: net cost <= per-expert sum.
+        2. No leverage: net positions never add up to more than the portfolio.
+        3. No look-ahead: later prices change neither a signal nor R_max.
+        4. Transaction costs: four days worked out by hand.
         5. Loss mapping boundary conditions: ±R_max -> {0, 1}; 0 -> 0.5.
 
-    Raises AssertionError immediately on failure. Prints PASS with details.
+    The first test that fails stops the script.
     """
     print("\n" + "=" * 72)
     print("  AUTOMATED VERIFICATION TESTS")
     print("=" * 72)
 
     _test1_return_to_loss_mapping_unit_test()
-    _test2_convexity_of_combined_expert_signal()
-    _test3_look_ahead_guardrail()
-    _test4_transaction_cost_no_double_counting()
+    _test2_no_leverage()
+    _test3_no_look_ahead()
+    _test4_transaction_costs_by_hand()
     _test5_loss_mapping_boundary_conditions()
 
     print("\n  All 5 verification tests PASSED")
@@ -802,162 +817,142 @@ def _test1_return_to_loss_mapping_unit_test() -> None:
     )
 
 
-def _test2_convexity_of_combined_expert_signal() -> None:
+def _test2_no_leverage() -> None:
     """
-    Test 2: Convexity of the combined expert signal.
+    Test 2: The positions never add up to more than the portfolio.
 
-    CLAIM: For any w in Delta_K (probability simplex) and s in [-1, 1]^K,
-           the portfolio signal Sum_k w_k · s_k in [-1, 1].
-
-    PROOF: Sum_k w_k · (-1) <= Sum_k w_k · s_k <= Sum_k w_k · 1
-           ⇒   -1 <= Sum w_k s_k <= +1   ∎
-
-    Verified empirically with 10,000 random (w, s) pairs and K = 36.
+    Weights sum to 1 and signals stay in [-1, 1], so the absolute net positions
+    of the 9 funds can sum to 1 at most. Checked with 10,000 random days.
     """
-    number_of_random_trials = 10_000
-    number_of_experts       = TOTAL_NUMBER_OF_EXPERTS   # 36
+    number_of_random_days = 10_000
 
-    # Random weights on the probability simplex (via Dirichlet / exponential trick)
     random_unnormalised_weights = numpy_rng_phase2.exponential(
-        scale=1.0, size=(number_of_random_trials, number_of_experts)
+        scale=1.0, size=(number_of_random_days, TOTAL_NUMBER_OF_EXPERTS)
     )
-    random_probability_weights = (
+    random_weights = (
         random_unnormalised_weights / random_unnormalised_weights.sum(axis=1, keepdims=True)
     )
-
-    # Random signals in [-1, 1]
-    random_expert_signals = numpy_rng_phase2.uniform(
-        low=-1.0, high=1.0, size=(number_of_random_trials, number_of_experts)
+    # Signals of exactly -1 or +1 are the extreme case
+    random_signals = numpy_rng_phase2.choice(
+        [-1.0, 1.0], size=(number_of_random_days, TOTAL_NUMBER_OF_EXPERTS)
     )
+    all_long_signals = np.ones_like(random_signals)
 
-    # Combined portfolio signal: Sum_k w_k · s_k
-    combined_portfolio_signals = np.einsum(
-        "ij,ij->i", random_probability_weights, random_expert_signals
-    )
-
-    assert combined_portfolio_signals.min() >= -1.0 - 1e-10, (
-        f"TEST 2 FAILED: Combined signal < -1: {combined_portfolio_signals.min():.8f}"
-    )
-    assert combined_portfolio_signals.max() <= +1.0 + 1e-10, (
-        f"TEST 2 FAILED: Combined signal > +1: {combined_portfolio_signals.max():.8f}"
+    for signals in (random_signals, all_long_signals):
+        net_positions = compute_net_positions_per_asset(random_weights, signals)
+        largest_exposure = float(np.abs(net_positions).sum(axis=1).max())
+        assert largest_exposure <= 1.0 + 1e-10, (
+            f"TEST 2 FAILED: positions add up to {largest_exposure:.6f} of the portfolio"
+        )
+    assert abs(largest_exposure - 1.0) < 1e-10, (
+        f"TEST 2 FAILED: everything long should use the whole portfolio, not {largest_exposure:.6f}"
     )
 
     print(
-        f"  [PASS] Test 2: Convexity of combined signal\n"
-        f"         {number_of_random_trials} trials, K={number_of_experts}, "
-        f"range=[{combined_portfolio_signals.min():.4f}, "
-        f"{combined_portfolio_signals.max():.4f}]"
+        f"  [PASS] Test 2: No leverage\n"
+        f"         {number_of_random_days} random days, positions never above 100% of the portfolio"
     )
 
 
-def _test3_look_ahead_guardrail() -> None:
+def _test3_no_look_ahead() -> None:
     """
-    Test 3: Look-ahead guardrail.
+    Test 3: Nothing used on day t depends on a later price.
 
-    Method:
-        Construct a synthetic price series of length T+1.  Compute signals
-        on the original series. Then create a copy where ONLY prices[T]
-        (the last element, which is NEVER read by any signal computation at
-        day t <= T-1) is replaced with a large sentinel value (1,000,000).
+    Signals: cut a random price series at several days, replace every price
+    after the cut with nonsense, and compute the signals again. All signals up
+    to the cut must stay the same. The cuts lie before, on and after the days
+    where the tanh scales are recomputed, so a scale that sees later prices is
+    caught too.
 
-        If ANY signal at any day t < T changed, it means that signal read
-        prices[T] — a look-ahead violation.
-
-        Signal at day t uses prices[price_index=t], i.e., indices 0 … t.
-        The maximum price_index accessed across all T days is T-1, not T.
+    R_max: change every return from the first traded day on. R_max must stay
+    the same.
     """
-    synthetic_number_of_return_days = 350
-    synthetic_price_series = 100.0 + numpy_rng_phase2.normal(
-        0, 1, synthetic_number_of_return_days + 1
-    ).cumsum()
+    number_of_return_days = 600
+    prices = 100.0 + numpy_rng_phase2.normal(0, 0.5, number_of_return_days + 1).cumsum()
+    original_signals = compute_signals_for_single_asset_with_expanding_window_calibration(
+        adjusted_close_prices=prices, total_number_of_return_days=number_of_return_days,
+    )
 
-    signals_from_original_prices = (
-        compute_signals_for_single_asset_with_expanding_window_calibration(
-            adjusted_close_prices=synthetic_price_series,
-            total_number_of_return_days=synthetic_number_of_return_days,
+    cut_days = [100, 251, 252, 400, 504, 599]
+    for cut_day in cut_days:
+        prices_with_other_future = prices.copy()
+        prices_with_other_future[cut_day + 1:] = numpy_rng_phase2.uniform(
+            1.0, 1_000.0, number_of_return_days - cut_day
         )
-    )
-
-    prices_with_sentinel = synthetic_price_series.copy()
-    prices_with_sentinel[synthetic_number_of_return_days] = 1_000_000.0   # sentinel
-
-    signals_from_sentinel_prices = (
-        compute_signals_for_single_asset_with_expanding_window_calibration(
-            adjusted_close_prices=prices_with_sentinel,
-            total_number_of_return_days=synthetic_number_of_return_days,
+        new_signals = compute_signals_for_single_asset_with_expanding_window_calibration(
+            adjusted_close_prices=prices_with_other_future,
+            total_number_of_return_days=number_of_return_days,
         )
+        for strategy_name in ALL_STRATEGY_TYPES:
+            assert np.array_equal(
+                original_signals[strategy_name][:cut_day + 1],
+                new_signals[strategy_name][:cut_day + 1],
+                equal_nan=True,
+            ), (
+                f"TEST 3 FAILED: '{strategy_name}' up to day {cut_day} changed "
+                f"when only later prices did"
+            )
+
+    first_trading_day = 400
+    returns = numpy_rng_phase2.normal(0, 0.01, (number_of_return_days, 5))
+    returns_with_other_future = returns.copy()
+    returns_with_other_future[first_trading_day:] *= 50.0
+    r_max = compute_r_max_from_past_returns(returns, first_trading_day)
+    r_max_with_other_future = compute_r_max_from_past_returns(
+        returns_with_other_future, first_trading_day
     )
-
-    for strategy_name in ALL_STRATEGY_TYPES:
-        original_signal_array = signals_from_original_prices[strategy_name]
-        sentinel_signal_array = signals_from_sentinel_prices[strategy_name]
-        valid_comparison_mask = ~(
-            np.isnan(original_signal_array) | np.isnan(sentinel_signal_array)
-        )
-        assert np.allclose(
-            original_signal_array[valid_comparison_mask],
-            sentinel_signal_array[valid_comparison_mask],
-            atol=1e-10,
-        ), (
-            f"TEST 3 FAILED: Look-ahead contamination detected in strategy "
-            f"'{strategy_name}'. Sentinel at prices[T] changed the signals."
-        )
-
-    print(
-        "  [PASS] Test 3: Look-ahead guardrail\n"
-        "         Sentinel at prices[T] did not affect any signal at t < T"
-    )
-
-
-def _test4_transaction_cost_no_double_counting() -> None:
-    """
-    Test 4: Transaction cost no-double-counting.
-
-    CLAIM: Net portfolio cost <= sum of per-expert costs.
-
-    Equality holds iff no two experts on the same asset move in opposite
-    directions. Strict inequality (net < per-expert) holds when offsetting
-    moves occur — the net position doesn't change, but naive per-expert
-    costs would double-count the turnover.
-
-    Constructed example:
-        2 experts on the SAME asset, equal weights (0.5 each).
-        Expert 0: position +0.5 -> +0.8  (change = +0.3)
-        Expert 1: position +0.5 -> +0.2  (change = -0.3)
-        Net position: stays at 0.5 (no net change -> net cost = 0)
-        Per-expert cost: 0.5×0.3 + 0.5×0.3 = 0.3 > 0 = net cost
-    """
-    test_cost_coefficient = 0.001
-
-    weights_at_previous_day = np.array([0.5, 0.5])
-    weights_at_current_day  = np.array([0.5, 0.5])
-
-    signals_at_previous_day = np.array([0.5, 0.5])
-    signals_at_current_day  = np.array([0.8, 0.2])
-
-    net_position_yesterday = float(np.dot(weights_at_previous_day, signals_at_previous_day))
-    net_position_today     = float(np.dot(weights_at_current_day,  signals_at_current_day))
-
-    net_turnover = abs(net_position_today - net_position_yesterday)
-    net_cost     = test_cost_coefficient * net_turnover
-
-    per_expert_turnovers    = weights_at_current_day * np.abs(
-        signals_at_current_day - signals_at_previous_day
-    )
-    per_expert_costs_sum    = test_cost_coefficient * float(np.sum(per_expert_turnovers))
-
-    assert net_cost <= per_expert_costs_sum + 1e-12, (
-        f"TEST 4 FAILED: Net cost {net_cost:.8f} > per-expert sum {per_expert_costs_sum:.8f}"
-    )
-    assert abs(net_turnover) < 1e-10, (
-        f"TEST 4 FAILED: Expected zero net turnover (cancellation case), "
-        f"got {net_turnover:.8f}"
+    assert r_max == r_max_with_other_future, (
+        f"TEST 3 FAILED: R_max went from {r_max:.6f} to {r_max_with_other_future:.6f} "
+        f"when only returns of traded days changed"
     )
 
     print(
-        f"  [PASS] Test 4: Transaction cost no-double-counting\n"
-        f"         net_cost={net_cost:.6f} <= per_expert_sum={per_expert_costs_sum:.6f}\n"
-        f"         Cancellation case: opposite signals -> net_turnover={net_turnover:.6f} ~= 0"
+        f"  [PASS] Test 3: No look-ahead\n"
+        f"         Other prices after days {cut_days}: no signal up to that day changed\n"
+        f"         Other returns on traded days: R_max didn't change"
+    )
+
+
+def _test4_transaction_costs_by_hand() -> None:
+    """
+    Test 4: Transaction costs, compared with four days worked out by hand.
+
+    Two experts trade the same fund (XLK), c = 0.001:
+
+        day  weights    signals     net position         traded  why
+        0    0.5  0.5    0.5  0.5   0.25 + 0.25 =  0.50   0.50   first purchase
+        1    0.5  0.5    0.8  0.2   0.40 + 0.10 =  0.50   0.00   the moves cancel
+        2    0.9  0.1    0.8  0.2   0.72 + 0.02 =  0.74   0.24   only weights moved
+        3    0.9  0.1   -0.8  0.2  -0.72 + 0.02 = -0.70   1.44   from long to short
+
+    Day 1: opposite trades in the same fund cost nothing. Day 2: moving weight
+    between experts is a trade too, even when no expert changes its position.
+    """
+    cost_coefficient = 0.001
+    number_of_days = 4
+    first_expert, second_expert = 0, NUMBER_OF_ASSETS_IN_BASKET   # both trade XLK
+    assert EXPERT_ASSET_INDEX_ARRAY[first_expert] == EXPERT_ASSET_INDEX_ARRAY[second_expert]
+
+    weights = np.zeros((number_of_days + 1, TOTAL_NUMBER_OF_EXPERTS))
+    weights[:, first_expert]  = [0.5, 0.5, 0.9, 0.9, 0.9]
+    weights[:, second_expert] = [0.5, 0.5, 0.1, 0.1, 0.1]
+    signals = np.zeros((number_of_days, TOTAL_NUMBER_OF_EXPERTS))
+    signals[:, first_expert]  = [0.5, 0.8, 0.8, -0.8]
+    signals[:, second_expert] = [0.5, 0.2, 0.2,  0.2]
+
+    costs = compute_daily_transaction_costs_on_net_positions(
+        expert_weight_history=weights,
+        expert_signal_matrix=signals,
+        transaction_cost_coefficient=cost_coefficient,
+    )
+    costs_by_hand = cost_coefficient * np.array([0.50, 0.00, 0.24, 1.44])
+    assert np.allclose(costs, costs_by_hand, atol=1e-15), (
+        f"TEST 4 FAILED: costs {costs}, by hand {costs_by_hand}"
+    )
+
+    print(
+        "  [PASS] Test 4: Transaction costs\n"
+        "         Four days match the costs worked out by hand"
     )
 
 
@@ -970,7 +965,7 @@ def _test5_loss_mapping_boundary_conditions() -> None:
         return = -R_max -> loss = 1.0
         return =  0     -> loss = 0.5
     """
-    test_r_max = 0.05   # arbitrary positive constant
+    test_r_max = 0.05   # any positive number works
 
     boundary_test_returns = np.array([[test_r_max, -test_r_max, 0.0]])   # (1, 3)
     boundary_test_losses  = map_trading_returns_to_unit_interval_loss_matrix(
@@ -1000,6 +995,30 @@ def _test5_loss_mapping_boundary_conditions() -> None:
 #  SECTION 6 — TRANSACTION COST ENGINE
 # ══════════════════════════════════════════════════════════════════════════════
 
+def compute_net_positions_per_asset(
+    expert_weight_history: np.ndarray,
+    expert_signal_matrix: np.ndarray,
+) -> np.ndarray:
+    """
+    Net position in each fund: net_position_t^a = Sum_{e : asset(e)=a} weight_t^e × signal_t^e
+
+    Args:
+        expert_weight_history : (T, K) or (T+1, K) — row t is used for day t.
+        expert_signal_matrix  : (T, K).
+
+    Returns:
+        (T, N_assets) — fraction of the portfolio, negative when short.
+    """
+    total_number_of_return_days = expert_signal_matrix.shape[0]
+    weighted_signals = (
+        expert_weight_history[:total_number_of_return_days] * expert_signal_matrix
+    )
+    return np.stack([
+        weighted_signals[:, EXPERT_ASSET_INDEX_ARRAY == asset_index].sum(axis=1)
+        for asset_index in range(NUMBER_OF_ASSETS_IN_BASKET)
+    ], axis=1)
+
+
 def compute_daily_transaction_costs_on_net_positions(
     expert_weight_history: np.ndarray,
     expert_signal_matrix: np.ndarray,
@@ -1009,17 +1028,13 @@ def compute_daily_transaction_costs_on_net_positions(
     Compute daily transaction costs from NET portfolio position changes.
 
     DESIGN NOTE:
-    Transaction costs are applied POST-HOC: the Hedge/AdaHedge weight update
-    is computed from the raw (pre-cost) loss matrix, so the algorithm has NO
-    incentive to reduce turnover even when switching costs are high.
+    Costs are taken off AFTERWARDS. Hedge and AdaHedge learn from returns before
+    costs, so they have NO reason to trade less, however expensive it gets.
 
-    This is a standard and legitimate simplification.  Cost-aware online
-    learning — where the learner sees costs and optimises for them — falls
-    under the theory of competitive analysis with switching costs, a separate
-    problem class NOT covered by the Hedge regret bounds we are working with
-    (Theorem 3 of van Erven et al. 2011).  Adding costs to the evaluation
-    (but not to the update) gives an honest picture of real-world performance
-    without over-complicating the theoretical framework.
+    A learner that also counts its own switching costs is a different problem,
+    and the Hedge regret bounds used here (Theorem 5 and Lemma 4 of van Erven
+    et al. 2011) don't cover it. So the costs show what the strategy would have
+    earned, and the learner is judged on the problem its theory is about.
 
     Cost model:
         net_position_t^a = Sum_{e : asset(e)=a} weight_t^e × signal_t^e
@@ -1035,34 +1050,16 @@ def compute_daily_transaction_costs_on_net_positions(
     """
     total_number_of_return_days = expert_signal_matrix.shape[0]
 
-    # Compute net position per asset per day: shape (T, N_assets)
-    net_position_matrix_by_day_and_asset = np.zeros(
-        (total_number_of_return_days, NUMBER_OF_ASSETS_IN_BASKET), dtype=np.float64
+    net_position_matrix_by_day_and_asset = compute_net_positions_per_asset(
+        expert_weight_history, expert_signal_matrix
     )
-    for asset_index in range(NUMBER_OF_ASSETS_IN_BASKET):
-        expert_mask_for_this_asset = (EXPERT_ASSET_INDEX_ARRAY == asset_index)
-        # Net position = weighted sum of expert signals for this asset
-        net_position_matrix_by_day_and_asset[:, asset_index] = (
-            expert_weight_history[:total_number_of_return_days, expert_mask_for_this_asset]
-            * expert_signal_matrix[:, expert_mask_for_this_asset]
-        ).sum(axis=1)
 
-    # Daily position change (prepend zeros = flat position before backtest starts).
+    # The first day starts from an empty portfolio.
     #
-    # MODEL ASSUMPTION NOTE (portfolio drift):
-    # Turnover is computed as |target_today - target_yesterday|, i.e., the
-    # difference between two consecutive *target* net positions. This implicitly
-    # assumes end-of-day execution at the closing price: the portfolio is always
-    # exactly at its target weight at the start of each day, so no intra-day
-    # drift correction is needed. Under this assumption, a strategy like Uniform
-    # CRP with constant signals correctly shows zero turnover on unchanged-signal
-    # days (no rebalancing needed if we hit yesterday's target exactly).
-    #
-    # A more conservative "implementation shortfall" model would apply today's
-    # asset returns to yesterday's positions first (portfolio drift), then
-    # compute the gap to today's target. That model is standard in execution-cost
-    # research but is beyond the scope of this online-learning evaluation, where
-    # we follow the convention used in the majority of academic strategy backtests.
+    # MODEL ASSUMPTION: the amount traded is |target today - target yesterday|, as
+    # if the portfolio were still exactly at yesterday's target. In reality prices
+    # move the positions a little during the day, and getting back to the target
+    # costs a bit more. That part is left out.
     previous_day_net_positions  = np.zeros(NUMBER_OF_ASSETS_IN_BASKET, dtype=np.float64)
     daily_transaction_costs     = np.zeros(total_number_of_return_days, dtype=np.float64)
 
@@ -1090,8 +1087,7 @@ def _compound_daily_returns_to_wealth_path(
 
     W_t = W_0 × Π_{s=0}^{t-1} max(1 + gross_return_s - cost_s, 0.01)
 
-    The floor of 0.01 prevents the wealth from going negative in extreme
-    scenarios (e.g., full leverage + tail event + high costs).
+    The floor of 0.01 keeps wealth above 0 even if a day lost more than 99%.
 
     Returns:
         cumulative_wealth_path : (T,) — portfolio value in dollars at end of each day.
@@ -1114,10 +1110,10 @@ def run_adahedge_trading_strategy(
     """
     Run the full AdaHedge trading strategy (weights -> portfolio returns -> wealth).
 
-    Step 1: Run Phase 1 AdaHedge on the loss matrix to obtain per-day weights.
-    Step 2: Compute gross portfolio returns using those weights.
-    Step 3: Compute transaction costs on net position changes (post-hoc).
-    Step 4: Compound net returns into a wealth path.
+    Step 1: Run AdaHedge on the losses to get the weights of each day.
+    Step 2: Compute portfolio returns before costs with those weights.
+    Step 3: Compute transaction costs on net position changes.
+    Step 4: Compound the returns after costs into a wealth path.
     """
     total_number_of_return_days = loss_matrix.shape[0]
 
@@ -1208,24 +1204,20 @@ def run_buy_and_hold_equal_weight_benchmark(
     """
     True Buy-and-Hold Equal-Weight benchmark.
 
-    Initial capital split equally across all N_assets ETFs. Positions are
-    never rebalanced — asset values drift freely with market returns.
+    The capital is split equally across the 9 funds on day 0 and never touched
+    again. So the weights don't stay at 1/9: funds that rise take a larger share.
+    The dollar value of each fund is tracked to get this right.
 
-    Portfolio return at day t reflects the drifted (market-cap-like) weights,
-    NOT the constant 1/N equal weight. This is computed by tracking the
-    dollar value in each ETF explicitly.
-
-    Transaction cost: applied only once on day 0 (initial entry). The initial
-    total turnover is Sum_a |1/N - 0| = 1.0, so cost₀ = c × 1.0 = c.
+    Transaction cost: paid once, on day 0. Everything is bought then, so the
+    amount traded is 1.0 and the cost is c.
     """
     total_number_of_return_days = asset_daily_return_matrix.shape[0]
     initial_value_per_etf = INITIAL_PORTFOLIO_WEALTH_DOLLARS / NUMBER_OF_ASSETS_IN_BASKET
 
-    # Track dollar value in each ETF day by day
     asset_values_over_time = np.zeros(
         (total_number_of_return_days + 1, NUMBER_OF_ASSETS_IN_BASKET), dtype=np.float64
     )
-    asset_values_over_time[0] = initial_value_per_etf   # initial allocation
+    asset_values_over_time[0] = initial_value_per_etf
 
     for day_index in range(total_number_of_return_days):
         asset_values_over_time[day_index + 1] = (
@@ -1235,18 +1227,16 @@ def run_buy_and_hold_equal_weight_benchmark(
     total_portfolio_value_over_time = asset_values_over_time.sum(axis=1)   # (T+1,)
     cumulative_wealth_path = total_portfolio_value_over_time[1:]            # (T,)
 
-    # Daily gross returns from the compounding portfolio value
     daily_gross_portfolio_return_rates = (
         (total_portfolio_value_over_time[1:] - total_portfolio_value_over_time[:-1])
         / total_portfolio_value_over_time[:-1]
     )
 
-    # Transaction costs: one-time entry cost on day 0, zero thereafter
     daily_transaction_cost_fractions        = np.zeros(total_number_of_return_days, dtype=np.float64)
-    initial_entry_turnover                  = 1.0   # going from 0 to 1/N × N = 1 in total
+    initial_entry_turnover                  = 1.0   # from nothing to fully invested
     daily_transaction_cost_fractions[0]     = transaction_cost_coefficient * initial_entry_turnover
 
-    # Recompute wealth with the day-0 cost applied
+    # The same wealth path again, now with the cost of day 0.
     cumulative_wealth_path = _compound_daily_returns_to_wealth_path(
         daily_gross_portfolio_return_rates=daily_gross_portfolio_return_rates,
         daily_transaction_cost_fractions=daily_transaction_cost_fractions,
@@ -1266,25 +1256,22 @@ def run_uniform_constant_rebalanced_portfolio_benchmark(
     transaction_cost_coefficient: float = TRANSACTION_COST_BASE_COEFFICIENT,
 ) -> dict:
     """
-    Uniform Constant Rebalanced Portfolio (CRP) benchmark.
+    Equal weight on all 36 experts.
 
-    Holds equal weight 1/K on all 36 experts, rebalancing back to 1/K daily.
-    Equivalent to Hedge with eta -> 0 (no learning from losses).
+    Holds 1/K on every expert and goes back to 1/K each day, so it's Hedge with
+    eta -> 0: nothing is learned. It's a constant rebalanced portfolio over the
+    trading rules, not over the nine funds as in Cover's universal portfolios.
 
-    Daily return = arithmetic mean of all expert trading returns.
-    Transaction costs are computed on net positions as positions change
-    due to daily signal drift (even though weights stay constant at 1/K).
+    It still pays costs. The weights never change, but the signals do.
     """
     total_number_of_return_days = expert_trading_return_matrix.shape[0]
 
-    # Weight history: constant 1/K for all days (T+1, K)
     uniform_weight_fraction = 1.0 / TOTAL_NUMBER_OF_EXPERTS
     uniform_weight_history  = np.full(
         (total_number_of_return_days + 1, TOTAL_NUMBER_OF_EXPERTS),
         uniform_weight_fraction, dtype=np.float64
     )
 
-    # Gross returns: simple average across all expert trading returns
     daily_gross_portfolio_return_rates = expert_trading_return_matrix.mean(axis=1)
 
     daily_transaction_cost_fractions = compute_daily_transaction_costs_on_net_positions(
@@ -1299,7 +1286,7 @@ def run_uniform_constant_rebalanced_portfolio_benchmark(
     )
 
     return {
-        "strategy_display_name":                  "Uniform CRP",
+        "strategy_display_name":                  "Equal Weight (all 36)",
         "cumulative_wealth_path":                 cumulative_wealth_path,
         "daily_gross_portfolio_return_rates":     daily_gross_portfolio_return_rates,
         "daily_transaction_cost_fractions":       daily_transaction_cost_fractions,
@@ -1315,13 +1302,11 @@ def run_best_expert_in_hindsight_benchmark(
     """
     Best Expert in Hindsight benchmark.
 
-    Identifies the single (strategy × asset) expert with the highest
-    total cumulative return over the entire backtest period (using full
-    hindsight) and simulates running that expert alone.  This is the
-    oracle comparator that online learning algorithms aim to compete with.
+    Finds the one expert with the highest total return over the whole period, and
+    follows only that one. Nobody could have known it in advance: it's what
+    regret compares the learner with.
 
     Transaction costs for a single expert: c × |signal_t - signal_{t-1}|
-    (signal changes directly drive position changes).
     """
     cumulative_return_per_expert    = expert_trading_return_matrix.sum(axis=0)
     best_expert_index               = int(np.argmax(cumulative_return_per_expert))
@@ -1329,13 +1314,12 @@ def run_best_expert_in_hindsight_benchmark(
 
     print(
         f"\n  [HINDSIGHT] Best expert: {best_expert_label}\n"
-        f"                Cum. return: {cumulative_return_per_expert[best_expert_index]*100:.2f}%"
+        f"                Sum of its daily returns: {cumulative_return_per_expert[best_expert_index]*100:.2f}%"
     )
 
     best_expert_daily_returns = expert_trading_return_matrix[:, best_expert_index]
     best_expert_daily_signals = expert_signal_matrix[:, best_expert_index]
 
-    # Signal changes drive position turnover (single expert, no netting)
     signal_absolute_changes             = np.abs(np.diff(best_expert_daily_signals, prepend=0.0))
     daily_transaction_cost_fractions    = transaction_cost_coefficient * signal_absolute_changes
 
@@ -1364,39 +1348,23 @@ def compute_all_performance_metrics_for_strategy(
     daily_cost_fractions: np.ndarray,
 ) -> dict:
     """
-    Compute the full suite of portfolio performance metrics.
+    Compute every number of the performance table, for one strategy.
 
-    Returns a dict with 10 named scalar metrics.
-
-    Note on Sharpe:  risk-free rate = 0 (global DAILY_RISK_FREE_RATE constant).
-    All strategies are affected equally; relative rankings are preserved.
-
-    Note on annualised return for Sharpe:
-    The Sharpe ratio strictly requires the ARITHMETIC mean of returns in the
-    numerator (E[r] / sigma). Using CAGR (geometric mean) instead would
-    penalise volatile strategies twice -- once because CAGR is dragged down by
-    variance relative to the arithmetic mean (CAGR ~= E[r] - sigma^2/2), and
-    again through the denominator sigma. This function therefore uses the
-    arithmetic mean * 252 for the Sharpe numerator. CAGR is reported separately
-    as 'annualised_cagr_fraction' for use in the wealth-path comparison table.
-    Both the rolling Sharpe (compute_rolling_annualised_sharpe_ratio) and this
-    summary metric now use arithmetic mean consistently.
+    The Sharpe ratio uses the ARITHMETIC mean of daily returns x 252, not CAGR.
+    CAGR is already lower for volatile strategies (~= mean - sigma^2/2), so
+    dividing it by sigma would punish volatility twice. The risk-free rate is 0.
     """
     total_trading_days      = len(cumulative_wealth_path)
     net_daily_return_rates  = daily_gross_return_rates - daily_cost_fractions
     number_of_years         = total_trading_days / TRADING_DAYS_PER_YEAR
 
-    # Annualised return — two variants:
-    #   CAGR (geometric): correct for reporting long-run compounded wealth growth.
-    #   Arithmetic mean * 252: correct for the Sharpe ratio numerator.
+    # CAGR says how the money grew. The arithmetic mean goes into the Sharpe ratio.
     total_return_fraction                  = cumulative_wealth_path[-1] / INITIAL_PORTFOLIO_WEALTH_DOLLARS - 1.0
     annualised_cagr_fraction               = (1.0 + total_return_fraction) ** (1.0 / number_of_years) - 1.0
     annualised_arithmetic_return_fraction  = float(np.mean(net_daily_return_rates)) * TRADING_DAYS_PER_YEAR
 
-    # Annualised volatility
     annualised_volatility_fraction = float(np.std(net_daily_return_rates)) * np.sqrt(TRADING_DAYS_PER_YEAR)
 
-    # Sharpe ratio (risk-free = 0): uses arithmetic mean, not CAGR
     if annualised_volatility_fraction > 1e-10:
         sharpe_ratio = (
             (annualised_arithmetic_return_fraction - ANNUAL_RISK_FREE_RATE)
@@ -1405,19 +1373,20 @@ def compute_all_performance_metrics_for_strategy(
     else:
         sharpe_ratio = 0.0
 
-    # Maximum drawdown
-    rolling_peak_values         = np.maximum.accumulate(cumulative_wealth_path)
+    # Maximum drawdown. The starting capital counts as the first peak.
+    rolling_peak_values         = np.maximum.accumulate(
+        np.maximum(cumulative_wealth_path, INITIAL_PORTFOLIO_WEALTH_DOLLARS)
+    )
     drawdown_series             = (cumulative_wealth_path - rolling_peak_values) / rolling_peak_values
     maximum_drawdown_fraction   = float(drawdown_series.min())
 
-    # Calmar ratio: uses CAGR (long-run growth rate vs worst peak-to-trough)
+    # Calmar ratio: yearly growth divided by the worst drop.
     calmar_ratio = (
         annualised_cagr_fraction / abs(maximum_drawdown_fraction)
         if abs(maximum_drawdown_fraction) > 1e-10
         else np.nan
     )
 
-    # Average daily cost and annualised cost drag
     average_daily_cost_fraction         = float(np.mean(daily_cost_fractions))
     annualised_cost_drag_fraction       = average_daily_cost_fraction * TRADING_DAYS_PER_YEAR
 
@@ -1467,7 +1436,9 @@ def compute_drawdown_series_from_wealth_path(
     cumulative_wealth_path: np.ndarray,
 ) -> np.ndarray:
     """Compute the drawdown at each day as fraction below rolling peak."""
-    rolling_peak = np.maximum.accumulate(cumulative_wealth_path)
+    rolling_peak = np.maximum.accumulate(
+        np.maximum(cumulative_wealth_path, INITIAL_PORTFOLIO_WEALTH_DOLLARS)
+    )
     return (cumulative_wealth_path - rolling_peak) / rolling_peak
 
 
@@ -1545,9 +1516,8 @@ def plot_weight_evolution_heatmaps(
         Bottom-left:         Strategy marginal        (T × 4)  [sum by strategy]
         Bottom-right:        Asset marginal           (T × 9)  [sum by ETF]
 
-    The marginals make the full heatmap legible at high density: while the
-    36-expert matrix shows the fine-grained expert competition, the marginals
-    reveal which overall strategies and sectors AdaHedge is tilting toward.
+    36 rows are hard to read, so the two lower panels add them up: which
+    strategies, and which sectors, AdaHedge puts its money in.
     """
     total_return_days = adahedge_weight_history.shape[0] - 1
     weights           = adahedge_weight_history[:total_return_days]   # (T, 36)
@@ -1660,21 +1630,11 @@ def plot_net_asset_positions_overlaid_on_prices(
 
     For each of the 9 ETFs, shows:
         Left y-axis:  normalised price (price / price on first return day = 1.0)
-        Right y-axis: net portfolio position (green fill = long, blue fill = short)
+        Right y-axis: net portfolio position (magenta fill = long, blue fill = short)
     """
-    total_return_days       = expert_signal_matrix.shape[0]
-    weights_for_return_days = adahedge_weight_history[:total_return_days]   # (T, 36)
-
-    # Net position per asset: (T, N_assets)
-    net_position_per_asset_over_time = np.zeros(
-        (total_return_days, NUMBER_OF_ASSETS_IN_BASKET), dtype=np.float64
+    net_position_per_asset_over_time = compute_net_positions_per_asset(
+        adahedge_weight_history, expert_signal_matrix
     )
-    for asset_index in range(NUMBER_OF_ASSETS_IN_BASKET):
-        asset_expert_mask = (EXPERT_ASSET_INDEX_ARRAY == asset_index)
-        net_position_per_asset_over_time[:, asset_index] = (
-            weights_for_return_days[:, asset_expert_mask]
-            * expert_signal_matrix[:, asset_expert_mask]
-        ).sum(axis=1)
 
     # Normalise prices to 1.0 on the first return day (row 1 of price_matrix)
     first_day_prices    = price_matrix[1, :]           # shape (N_assets,)
@@ -1831,22 +1791,17 @@ def plot_regret_vs_number_of_experts_sensitivity(
     the full set of 36 and runs AdaHedge on their loss submatrix.  Repeats
     for 15 random subsets (to average over sampling noise) and plots mean ± std.
 
-    The theoretical O(sqrt(T ln N)) scaling (Theorem 3, phi=2) is overlaid as a
-    reference.  Any deviation from the theoretical shape in the real data
-    reflects correlations between experts not captured by the worst-case bound.
+    The dashed line is the highest regret Lemma 4 allows for the number of
+    segments each run used. The script stops if a run ever crosses it.
     """
     expert_subset_sizes_to_evaluate  = [1, 2, 4, 8, 16, 36]
     number_of_random_trials_per_size = 15
-    
+
     print("\n  [SENSITIVITY] Regret vs. N experts ...")
 
     mean_final_regrets_per_n    = []
     std_final_regrets_per_n     = []
     theoretical_bounds_per_n    = []
-
-    phi             = 2.0
-    eulers_number   = np.exp(1.0)
-    leading_constant_c_phi = phi * np.sqrt(phi ** 2 - 1.0) / (phi - 1.0)
 
     for number_of_experts_in_subset in expert_subset_sizes_to_evaluate:
         regrets_across_trials = []
@@ -1861,10 +1816,9 @@ def plot_regret_vs_number_of_experts_sensitivity(
             sampled_loss_submatrix = loss_matrix[:, sampled_expert_indices]
 
             if number_of_experts_in_subset == 1:
-                # Single expert: regret is identically 0 (learner = best expert).
-                # Skip AdaHedge to avoid degenerate eta underflow when log(K=1) = 0
-                # makes the segment budget zero, causing eta to halve every round
-                # until it underflows to 0.0 (producing inf × 0 = NaN warnings).
+                # The only expert is also the best one, so regret is 0. AdaHedge
+                # can't run here: ln(1) = 0 makes the budget 0, and eta would be
+                # halved every round until it is 0.
                 regrets_across_trials.append(0.0)
                 theory_bounds_across_trials.append(0.0)
             else:
@@ -1876,18 +1830,13 @@ def plot_regret_vs_number_of_experts_sensitivity(
                     float(trial_adahedge_result["cumulative_regret_of_learner"][-1])
                 )
 
-                # Theorem 3 bound using this trial's actual L*_T
-                # (cumulative loss of the best expert in this subset).
-                # Using the actual L*_T is mathematically correct — the bound
-                # R_T <= c_phi * sqrt(4/(e-1) * L*_T * ln(K)) depends on the
-                # realised best-expert loss, not a hardcoded approximation.
-                trial_best_expert_cumulative_loss = float(
-                    sampled_loss_submatrix.sum(axis=0).min()
+                trial_theory_bound = compute_adahedge_regret_limit(
+                    number_of_segments_used=trial_adahedge_result["total_number_of_segments_used"],
+                    total_number_of_experts=number_of_experts_in_subset,
                 )
-                trial_theory_bound = leading_constant_c_phi * np.sqrt(
-                    (4.0 / (eulers_number - 1.0))
-                    * trial_best_expert_cumulative_loss
-                    * np.log(number_of_experts_in_subset)
+                assert regrets_across_trials[-1] < trial_theory_bound, (
+                    f"Regret {regrets_across_trials[-1]:.4f} is above "
+                    f"{trial_theory_bound:.4f}, the most Lemma 4 allows"
                 )
                 theory_bounds_across_trials.append(trial_theory_bound)
 
@@ -1902,7 +1851,7 @@ def plot_regret_vs_number_of_experts_sensitivity(
         print(
             f"    N={number_of_experts_in_subset:2d}: "
             f"mean_regret={mean_regret:.2f} ± {std_regret:.2f}  "
-            f"(theory~={mean_theory_bound:.2f})"
+            f"(highest possible: {mean_theory_bound:.2f})"
         )
 
     expert_count_array    = np.array(expert_subset_sizes_to_evaluate, dtype=float)
@@ -1915,7 +1864,7 @@ def plot_regret_vs_number_of_experts_sensitivity(
     ax.plot(
         expert_count_array, theory_bounds_array,
         color=COLOR_THEORETICAL, linestyle="--", linewidth=1.8,
-        label=r"Theorem 3 worst-case bound  $c_\phi\sqrt{\frac{4}{e-1}\,L_T^*\,\ln N}$",
+        label="Highest regret possible (Lemma 4)",
         zorder=2,
     )
     ax.errorbar(
@@ -1954,19 +1903,12 @@ def plot_transaction_cost_sweep_analysis(
     """
     Plot 7: Cost sweep — AdaHedge wealth and Sharpe for c in {0, 5, 10, 25 bps}.
 
-    Answers the core trading question: "Does AdaHedge's edge survive
-    realistic transaction costs?"
-
-    The weights are computed ONCE (from the loss matrix, which does not
-    include costs) and are identical across all cost levels. Only the
-    wealth path changes as the post-hoc cost deduction varies.
-
-    Cost levels: {0, 5bp, 10bp, 25bp} where the base case (10bp) is
-    highlighted in bold.
+    How much of the result is costs? The weights are the same at every level,
+    because the learner never sees costs. Only what's taken off changes. The
+    thicker line is the 10 bp the rest of the project uses.
     """
     total_number_of_return_days = expert_trading_return_matrix.shape[0]
 
-    # Compute gross portfolio returns once (same across all cost levels)
     daily_gross_portfolio_return_rates = np.array([
         float(np.dot(adahedge_weight_history[day_idx], expert_trading_return_matrix[day_idx]))
         for day_idx in range(total_number_of_return_days)
@@ -2058,29 +2000,69 @@ def plot_transaction_cost_sweep_analysis(
 #  SECTION 10 — METRICS TABLE + REPORT
 # ══════════════════════════════════════════════════════════════════════════════
 
+def split_adahedge_return_into_parts(
+    adahedge_result: dict,
+    equal_weight_result: dict,
+) -> list[tuple[str, float, float]]:
+    """
+    Split AdaHedge's return a year into three parts that add up to it.
+
+        1. What the 36 experts make on average, before costs.
+        2. What AdaHedge adds or loses by weighting them differently.
+        3. Its trading costs.
+
+    These are daily returns summed up, not compounded, so that the parts add up.
+
+    Returns:
+        (name, percent a year, two standard errors) for each part and the total.
+        The standard error treats days as independent. If a part is smaller
+        than two of them, it could be chance.
+    """
+    average_expert = equal_weight_result["daily_gross_portfolio_return_rates"]
+    adahedge_gross = adahedge_result["daily_gross_portfolio_return_rates"]
+    costs          = adahedge_result["daily_transaction_cost_fractions"]
+
+    parts = [
+        ("Average of the 36 experts, before costs", average_expert),
+        ("AdaHedge's weights instead of equal ones", adahedge_gross - average_expert),
+        ("Trading costs", -costs),
+        ("Total", adahedge_gross - costs),
+    ]
+    percent_a_year = 100.0 * TRADING_DAYS_PER_YEAR
+    return [
+        (
+            name,
+            float(np.mean(daily)) * percent_a_year,
+            2.0 * float(np.std(daily)) / np.sqrt(len(daily)) * percent_a_year,
+        )
+        for name, daily in parts
+    ]
+
+
 def print_and_save_performance_metrics_table(
     all_strategy_results: dict,
+    return_day_date_index: pd.DatetimeIndex,
 ) -> None:
     """
-    Print a formatted performance table to stdout and save to reports/.
+    Print the performance table and the split of AdaHedge's return, and save
+    both to reports/.
 
     Columns: CAGR%, Ann.Vol%, Sharpe (arith.mean), MaxDD%, Calmar, Ann.Cost%
     """
-    separator_line = "=" * 118
-    divider_line   = "-" * 118
+    separator_line = "=" * 98
+    divider_line   = "-" * 98
 
-    header_row = (
-        f"{'Strategy':<38} {'CAGR%':>9} {'Ann.Vol%':>9} {'Sharpe*':>8} "
-        f"{'MaxDD%':>8} {'Calmar':>8} {'Ann.Cost%':>10}"
-    )
+    lines = [
+        "AdaHedge on 9 US sector ETFs, compared with 6 other strategies",
+        f"{return_day_date_index[0].date()} to {return_day_date_index[-1].date()}, "
+        f"{len(return_day_date_index)} trading days, "
+        f"{TRANSACTION_COST_BASE_COEFFICIENT * 10_000:.0f} basis points per trade",
+        separator_line,
+        f"{'Strategy':<38} {'CAGR%':>9} {'Ann.Vol%':>9} {'Sharpe':>8} "
+        f"{'MaxDD%':>8} {'Calmar':>8} {'Ann.Cost%':>10}",
+        divider_line,
+    ]
 
-    print("\n" + separator_line)
-    print("  PORTFOLIO PERFORMANCE METRICS SUMMARY")
-    print(separator_line)
-    print(header_row)
-    print(divider_line)
-
-    all_metrics_rows = []
     for strategy_name, result in all_strategy_results.items():
         metrics = compute_all_performance_metrics_for_strategy(
             cumulative_wealth_path=result["cumulative_wealth_path"],
@@ -2090,7 +2072,7 @@ def print_and_save_performance_metrics_table(
         calmar_display = (
             f"{metrics['calmar_ratio']:.2f}" if not np.isnan(metrics["calmar_ratio"]) else "N/A"
         )
-        row_text = (
+        lines.append(
             f"{strategy_name:<38} "
             f"{metrics['annualised_cagr_fraction']*100:>9.2f} "
             f"{metrics['annualised_volatility_fraction']*100:>9.2f} "
@@ -2099,38 +2081,34 @@ def print_and_save_performance_metrics_table(
             f"{calmar_display:>8} "
             f"{metrics['annualised_cost_drag_fraction']*100:>10.3f}"
         )
-        print(row_text)
-        all_metrics_rows.append((strategy_name, metrics, row_text))
 
-    print(separator_line)
-    print(
-        "  Note: Sharpe (*) uses arithmetic mean of daily returns x 252 in the numerator,\n"
-        "        NOT CAGR -- consistent with the rolling Sharpe plots. Risk-free rate = 0.\n"
-        "        All strategies shifted equally by rf=0; do not quote absolute Sharpe as\n"
-        "        standalone 'fund quality' claims. CAGR% = compound annual growth rate.\n"
-        f"       Backtest period: {all_metrics_rows[0][1]['number_of_years']:.1f} years  "
-        f"       ({all_metrics_rows[0][1]['total_trading_days']} trading days)"
-    )
+    lines += [
+        separator_line,
+        "CAGR: the steady yearly growth that gives the same end result.",
+        "Sharpe: average daily return x 252, divided by the volatility, with a risk-free rate",
+        "of 0. Any higher rate would lower them all, the calm strategies most.",
+        "",
+        "Where AdaHedge's return comes from, in % a year (summed, not compounded)",
+        divider_line,
+    ]
+    for name, percent_a_year, two_standard_errors in split_adahedge_return_into_parts(
+        adahedge_result=all_strategy_results["AdaHedge (phi=2)"],
+        equal_weight_result=all_strategy_results["Equal Weight (all 36)"],
+    ):
+        lines.append(f"{name:<45} {percent_a_year:>7.1f}   +- {two_standard_errors:.1f}")
+    lines += [
+        divider_line,
+        "+-: two standard errors. A part smaller than that could be chance.",
+    ]
 
-    # Save to reports/
+    report_text = "\n".join(lines) + "\n"
+    print("\n" + report_text)
+
     report_output_path = os.path.join(REPORTS_DIR, "trading-performance-metrics.txt")
-    with open(report_output_path, "w", encoding="utf-8") as report_file:
-        report_file.write("PORTFOLIO PERFORMANCE METRICS SUMMARY\n")
-        report_file.write("Phase 2 — AdaHedge Algorithmic Trading Extension\n")
-        report_file.write(separator_line + "\n")
-        report_file.write(header_row + "\n")
-        report_file.write(divider_line + "\n")
-        for _, _, row_text in all_metrics_rows:
-            report_file.write(row_text + "\n")
-        report_file.write(separator_line + "\n")
-        report_file.write(
-            "Note: Sharpe (*) uses arithmetic mean of daily returns x 252 in the numerator,\n"
-            "      NOT CAGR -- consistent with the rolling Sharpe plots. Risk-free rate = 0.\n"
-            "      All strategies shifted equally by rf=0; do not quote absolute Sharpe as\n"
-            "      standalone 'fund quality' claims. CAGR% = compound annual growth rate.\n"
-        )
+    with open(report_output_path, "w", encoding="utf-8", newline="\n") as report_file:
+        report_file.write(report_text)
 
-    print(f"\n  [SAVED] {report_output_path}")
+    print(f"  [SAVED] {report_output_path}")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -2139,19 +2117,15 @@ def print_and_save_performance_metrics_table(
 
 def main() -> None:
     """
-    Phase 2 main function.
-
-    Execution sequence:
+    The whole backtest, in this order:
         1.  Run all 5 automated verification tests.
-        2.  Download / load ETF price data.
+        2.  Download / load ETF price data from 1998 on.
         3.  Compute daily returns.
         4.  Build the 36-expert signal matrix.
-        5.  Compute trading returns and the loss matrix.
-        6.  Run all benchmark strategies.
+        5.  Take R_max from 1999-2018, then keep only the days from 2019 on.
+        6.  Run AdaHedge and the 6 strategies it is compared with.
         7.  Print and save the performance metrics table.
-        8.  Generate all 7 plots.
-        9.  Run sensitivity analyses (regret vs N, cost sweep).
-        10. Stop
+        8.  Generate the plots and run the two sensitivity analyses.
     """
     print("\n" + "=" * 72)
     print("  Phase 2 — Algorithmic Trading Extension")
@@ -2171,10 +2145,18 @@ def main() -> None:
     total_number_of_price_rows   = price_matrix.shape[0]
     total_number_of_return_days  = total_number_of_price_rows - 1
 
-    # Date index for return days (length T): date_index[1] corresponds to return[0]
-    return_day_date_index = full_price_date_index[1:]
+    # Return day t runs from price t to price t+1. The first traded day starts at
+    # the first closing price of 2019.
+    first_trading_day_index = int(
+        full_price_date_index.searchsorted(pd.Timestamp(TRADING_START_DATE))
+    )
+    return_day_date_index = full_price_date_index[first_trading_day_index + 1:]
 
-    print(f"\n  [INFO] Total return days: {total_number_of_return_days}")
+    print(
+        f"\n  [INFO] Return days: {total_number_of_return_days} in total, "
+        f"{first_trading_day_index} to set scales, "
+        f"{total_number_of_return_days - first_trading_day_index} to trade"
+    )
 
     # ── Step 3: Daily asset returns ────────────────────────────────────────────
     asset_daily_return_matrix = compute_daily_simple_returns_from_prices(price_matrix)
@@ -2188,10 +2170,16 @@ def main() -> None:
         asset_daily_return_matrix=asset_daily_return_matrix,
     )
 
-    _, clipped_r_max = compute_loss_mapping_return_bound(
-        expert_trading_return_matrix=expert_trading_return_matrix,
-        clipping_percentile=RETURN_BOUND_CLIPPING_PERCENTILE,
+    clipped_r_max = compute_r_max_from_past_returns(
+        expert_trading_return_matrix, first_trading_day_index
     )
+
+    # The scales are set. From here on only the traded days exist.
+    price_matrix                 = price_matrix[first_trading_day_index:]
+    asset_daily_return_matrix    = asset_daily_return_matrix[first_trading_day_index:]
+    expert_signal_matrix         = expert_signal_matrix[first_trading_day_index:]
+    expert_trading_return_matrix = expert_trading_return_matrix[first_trading_day_index:]
+    total_number_of_return_days  = expert_signal_matrix.shape[0]
 
     loss_matrix = map_trading_returns_to_unit_interval_loss_matrix(
         expert_trading_return_matrix=expert_trading_return_matrix,
@@ -2200,22 +2188,28 @@ def main() -> None:
     print(
         f"\n  [LOSS] Matrix shape={loss_matrix.shape}, "
         f"range=[{loss_matrix.min():.4f}, {loss_matrix.max():.4f}], "
-        f"mean={loss_matrix.mean():.4f}"
+        f"mean={loss_matrix.mean():.4f}, "
+        f"clipped={np.mean(np.abs(expert_trading_return_matrix) > clipped_r_max)*100:.2f}%"
+    )
+    best_expert_by_loss   = int(np.argmin(loss_matrix.sum(axis=0)))
+    best_expert_by_return = int(np.argmax(expert_trading_return_matrix.sum(axis=0)))
+    assert best_expert_by_loss == best_expert_by_return, (
+        "Clipping changed which expert is best, so regret would be measured "
+        "against the wrong one"
     )
 
-    # ── Step 6: Compute worst-case optimal eta ───────────────────────────────────
+    # ── Step 6: Run all strategies ─────────────────────────────────────────────
+    # The rate with the best guarantee for a horizon of T days.
     worst_case_optimal_learning_rate = np.sqrt(
         8.0 * np.log(TOTAL_NUMBER_OF_EXPERTS) / total_number_of_return_days
     )
 
-    # ── Step 7: Run all strategies ─────────────────────────────────────────────
     print("\n" + "-" * 60)
     print("  RUNNING BACKTEST STRATEGIES")
     print("-" * 60)
 
     all_strategy_results = {}
 
-    # AdaHedge (hero)
     print("  Running AdaHedge (phi=2) ...")
     adahedge_trading_result = run_adahedge_trading_strategy(
         expert_signal_matrix=expert_signal_matrix,
@@ -2224,15 +2218,20 @@ def main() -> None:
         transaction_cost_coefficient=TRANSACTION_COST_BASE_COEFFICIENT,
     )
     all_strategy_results["AdaHedge (phi=2)"] = adahedge_trading_result
-    
+
+    regret_limit = compute_adahedge_regret_limit(
+        number_of_segments_used=adahedge_trading_result["total_number_of_segments_used"],
+        total_number_of_experts=TOTAL_NUMBER_OF_EXPERTS,
+    )
     adahedge_hhi = compute_herfindahl_weight_concentration_index(
         adahedge_trading_result["expert_probability_allocation_weights"]
     )
     print(
         f"    -> Final regret   : {adahedge_trading_result['cumulative_regret_of_learner'][-1]:.4f}\n"
         f"    -> Segments used  : {adahedge_trading_result['total_number_of_segments_used']}\n"
+        f"    -> Highest regret possible (Lemma 4): {regret_limit:.4f}\n"
         f"    -> Mean HHI concentration: {np.mean(adahedge_hhi):.4f} "
-        f"(uniform CRP baseline = {1.0/TOTAL_NUMBER_OF_EXPERTS:.4f})"
+        f"(equal weights = {1.0/TOTAL_NUMBER_OF_EXPERTS:.4f})"
     )
 
     # Fixed-eta Hedge variants
@@ -2251,7 +2250,7 @@ def main() -> None:
             transaction_cost_coefficient=TRANSACTION_COST_BASE_COEFFICIENT,
         )
         all_strategy_results[eta_label] = hedge_result
-        
+
         hedge_hhi = compute_herfindahl_weight_concentration_index(
             hedge_result["expert_probability_allocation_weights"]
         )
@@ -2267,8 +2266,8 @@ def main() -> None:
         transaction_cost_coefficient=TRANSACTION_COST_BASE_COEFFICIENT,
     )
 
-    print("  Running Uniform CRP ...")
-    all_strategy_results["Uniform CRP"] = run_uniform_constant_rebalanced_portfolio_benchmark(
+    print("  Running Equal Weight ...")
+    all_strategy_results["Equal Weight (all 36)"] = run_uniform_constant_rebalanced_portfolio_benchmark(
         expert_signal_matrix=expert_signal_matrix,
         expert_trading_return_matrix=expert_trading_return_matrix,
         transaction_cost_coefficient=TRANSACTION_COST_BASE_COEFFICIENT,
@@ -2281,10 +2280,10 @@ def main() -> None:
         transaction_cost_coefficient=TRANSACTION_COST_BASE_COEFFICIENT,
     )
 
-    # ── Step 8: Performance metrics table ─────────────────────────────────────
-    print_and_save_performance_metrics_table(all_strategy_results)
+    # ── Step 7: Performance metrics table ─────────────────────────────────────
+    print_and_save_performance_metrics_table(all_strategy_results, return_day_date_index)
 
-    # ── Step 9: Generate plots ─────────────────────────────────────────────────
+    # ── Step 8: Plots and sensitivity analyses ─────────────────────────────────
     print("\n" + "-" * 60)
     print("  GENERATING PLOTS")
     print("-" * 60)
@@ -2316,7 +2315,6 @@ def main() -> None:
         return_day_date_index=return_day_date_index,
     )
 
-    # ── Step 10: Sensitivity analyses ─────────────────────────────────────────
     plot_regret_vs_number_of_experts_sensitivity(loss_matrix=loss_matrix)
 
     plot_transaction_cost_sweep_analysis(

@@ -7,21 +7,20 @@
   Reference paper:
     "Adaptive Hedge" -- Tim van Erven, Peter D. Grünwald, Wouter M. Koolen,
     Steven de Rooij. NeurIPS 2011.
-    https://arxiv.org/abs/1110.1877
+    https://arxiv.org/abs/1110.6416
 ================================================================================
 """
 
 import os
 import numpy as np
 
-# Configure matplotlib to generate plots without opening a GUI window
+# Draw to files only, without opening a window.
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 # ── Reproducibility ────────────────────────────────────────────────────────────
-# Fixing the global seed guarantees that every run of this script produces the
-# EXACT same synthetic loss sequences and therefore the EXACT same plots.
+# With the seed fixed, every run draws the same losses and makes the same plots.
 GLOBAL_RANDOM_SEED = 777
 numpy_random_generator = np.random.default_rng(GLOBAL_RANDOM_SEED)
 
@@ -31,7 +30,6 @@ PROJECT_ROOT = os.path.dirname(SCRIPT_DIRECTORY)
 PLOTS_OUTPUT_DIRECTORY = os.path.join(PROJECT_ROOT, "figures")
 REPORTS_OUTPUT_DIRECTORY = os.path.join(PROJECT_ROOT, "reports")
 
-# Ensure output directories exist
 os.makedirs(PLOTS_OUTPUT_DIRECTORY, exist_ok=True)
 os.makedirs(REPORTS_OUTPUT_DIRECTORY, exist_ok=True)
 
@@ -57,9 +55,8 @@ def generate_stochastic_regime_losses(
     Setup:
         - Expert 0  : Bernoulli(0.3) -- best expert
         - Experts 1 to (K-1) : Bernoulli(0.5) -- sub-optimal experts
-    The gap 0.2 between the best expert and all others is large enough that, 
-    by the Law of Large Numbers, the best expert will be clearly superior 
-    very quickly.
+    The gap of 0.2 is large, so the best expert stands out within a few dozen
+    rounds.
 
     Args:
         total_number_of_rounds  : T, the number of online learning rounds.
@@ -69,12 +66,11 @@ def generate_stochastic_regime_losses(
     Returns:
         loss_matrix : shape (T, K), dtype float64.  Each entry is in {0, 1}.
     """
-    # Allocate the full matrix at once for efficiency
     loss_matrix = np.zeros(
         (total_number_of_rounds, total_number_of_experts), dtype=np.float64
     )
 
-    # Expert 0: Bernoulli(0.3) -- the best expert, loses with probability 0.3
+    # Expert 0: Bernoulli(0.3) -- the best expert, a loss of 1 with probability 0.3
     loss_matrix[:, 0] = rng.binomial(
         n=1, p=0.3, size=total_number_of_rounds
     ).astype(np.float64)
@@ -99,13 +95,14 @@ def generate_adversarial_regime_losses(
         - t ≤ T/2 : Expert 0 ~ Bernoulli(0.3), Expert 1 ~ Bernoulli(0.7)
         - t > T/2 : Expert 0 ~ Bernoulli(0.7), Expert 1 ~ Bernoulli(0.3)
 
-    The identity of the best expert changes at the halfway mark, so any 
-    algorithm that has "converged" to Expert 0 in the first half will suffer
-    high losses in the second half. The key insight is that the TOTAL best 
-    expert in hindsight (over all T rounds) has mean loss ≈ 
-    (0.3 · T/2 + 0.7 · T/2) / T = 0.5, so no expert is substantially better
-    than 0.5 in hindsight -- yet AdaHedge should still achieve O(√(T ln K)) 
-    regret (Theorem 5).
+    Over all T rounds both experts end with almost the same total loss, about
+    T/2. Regret compares the learner with the best SINGLE expert, so a learner
+    that never notices the swap still ends with low regret. What it loses
+    shows only against a player who switches at T/2.
+
+    Hedge does notice, but late. At the swap the old expert leads by about
+    0.4 * T/2 losses, and the weight moves only once that lead is gone, which
+    takes about as long as it took to build.
 
     Args:
         total_number_of_rounds  : T, the number of rounds.
@@ -119,7 +116,7 @@ def generate_adversarial_regime_losses(
         (total_number_of_rounds, total_number_of_experts), dtype=np.float64
     )
 
-    # Compute the halfway boundary (integer division to get an exact round)
+    # With an odd T, the second half gets the extra round.
     halfway_round_boundary = total_number_of_rounds // 2
 
     # ── FIRST HALF: Expert 0 is good (p=0.3), Expert 1 is bad (p=0.7) ──────
@@ -149,16 +146,16 @@ def generate_low_gap_stochastic_losses(
 ) -> np.ndarray:
     """
     Generate a loss matrix for the LOW-GAP STOCHASTIC regime.
-    
+
     Setup:
         - Expert 0  : Bernoulli(0.49)  -- best expert, barely better
-        - Experts 1...(K-1) : Bernoulli(0.50) -- sub-optimal by gap Δ = 0.01
-    The gap 0.01 is smaller than in the stochastic regime.  By Theorem 9,
-    AdaHedge still achieves O(1) regret (with a much larger constant), because
-    the cumulative loss gap grows linearly at rate Δ · T.  A fixed-η Hedge with
-    η tuned for the worst case (η = √(2 ln K / T)) will fail to exploit
-    this gap because its learning rate is far too small to discriminate
-    between experts whose mean losses differ by only 0.01.
+        - Experts 1...(K-1) : Bernoulli(0.50) -- worse by 0.01 a round
+
+    The gap adds up to only about 100 losses in 10,000 rounds, while chance
+    moves the difference between two experts by about 70. So T is too short to
+    tell them apart with certainty. Theorem 9 still says that, with high
+    probability, AdaHedge's regret stops growing, but only after far more
+    rounds than these.
 
     Args:
         total_number_of_rounds  : T.
@@ -205,9 +202,9 @@ def run_hedge_fixed_learning_rate(
             3. Update cumulative losses: L_t^k = L_{t-1}^k + ℓ_t^k
             4. Recompute weights: w_{t+1}^k ∝ exp(−η · L_t^k)
 
-    IMPORTANT: We compute weights from scratch (from cumulative losses)
-    rather than incrementally (multiplying by exp(−η ℓ_t^k)) to avoid
-    accumulated floating-point drift over thousands of rounds.
+    The weights come from the cumulative losses each round. Multiplying the last
+    weights by exp(−η ℓ_t^k) is the same on paper, but on a computer a weight
+    that falls far enough becomes exactly 0 and can never come back.
 
     Args:
         loss_matrix   : shape (T, K) array of per-round per-expert losses in [0,1].
@@ -223,8 +220,7 @@ def run_hedge_fixed_learning_rate(
     total_number_of_rounds, total_number_of_experts = loss_matrix.shape
 
     # ── Allocate output arrays ────────────────────────────────────────────────
-    # We store cumulative (prefix-sum) quantities, indexed by round t (1-indexed
-    # in the paper, 0-indexed here for numpy convenience).
+    # Round t of the paper is row t-1 here.
     accumulated_loss_of_individual_experts = np.zeros(
         total_number_of_experts, dtype=np.float64
     )
@@ -234,7 +230,8 @@ def run_hedge_fixed_learning_rate(
     cumulative_loss_of_best_expert_over_time = np.zeros(
         total_number_of_rounds, dtype=np.float64
     )
-    # Store the full weight trajectory for optional analysis
+    # Row i holds the weights played in round i, counted from 0. The last row is
+    # what Hedge would play next.
     expert_probability_allocation_weight_history = np.zeros(
         (total_number_of_rounds + 1, total_number_of_experts), dtype=np.float64
     )
@@ -246,7 +243,6 @@ def run_hedge_fixed_learning_rate(
     )
     expert_probability_allocation_weight_history[0] = current_expert_probability_weights
 
-    # Running sum of the learner's cumulative loss (used to compute regret)
     running_cumulative_learner_loss = 0.0
 
     # ── Main learning loop ────────────────────────────────────────────────────
@@ -264,21 +260,20 @@ def run_hedge_fixed_learning_rate(
 
         # Step 3: Compute new weights using the log-sum-exp trick for stability.
         #
-        #   Raw exponent for each expert: x_k = −η · L_t^k
-        #   Without stability: w ∝ exp(x)  ← may overflow/underflow
-        #   With stability:    w ∝ exp(x − max(x))  ← all terms ≤ 1 OK
+        #   Exponent of each expert: x_k = −η · L_t^k
+        #   w ∝ exp(x)           once losses are large, all are 0, and 0/0 follows
+        #   w ∝ exp(x − max(x))  the leading expert always gets exp(0) = 1
         #
-        #   The normalisation constant cancels when dividing, so the trick is
-        #   mathematically exact (not an approximation).
+        #   The shift cancels in the division, so this is exact, not an
+        #   approximation.
         raw_log_weight_unnormalised = (
             -learning_rate * accumulated_loss_of_individual_experts
         )
-        # Shift by max to prevent overflow (log-sum-exp trick)
         log_weight_stabilisation_shift = np.max(raw_log_weight_unnormalised)
         stabilised_unnormalised_weights = np.exp(
             raw_log_weight_unnormalised - log_weight_stabilisation_shift
         )
-        # Normalise to get a valid probability distribution
+        # Divide by the sum, so that the weights add up to 1.
         normalisation_constant = np.sum(stabilised_unnormalised_weights)
         current_expert_probability_weights = (
             stabilised_unnormalised_weights / normalisation_constant
@@ -288,11 +283,10 @@ def run_hedge_fixed_learning_rate(
         )
 
     # ── Compute regret ────────────────────────────────────────────────────────
-    # Regret_T = Σ_t w_t · ℓ_t − min_k L_T^k 
+    # Regret_T = Σ_t w_t · ℓ_t − min_k L_T^k
     #
-    # We build the cumulative best-expert loss as a running minimum over
-    # the cumulative per-expert losses.  At each round t, we compare all
-    # experts' cumulative losses and take the minimum.
+    # At each round t the best expert is the one with the lowest total loss so
+    # far, so it can change on the way.
     cumulative_expert_losses_over_time = np.cumsum(loss_matrix, axis=0)
     cumulative_loss_of_best_expert_over_time = np.min(
         cumulative_expert_losses_over_time, axis=1
@@ -323,35 +317,33 @@ def run_adahedge_algorithm(
     """
     Run the AdaHedge algorithm.
 
-    The algorithm divides the T rounds into segments. Within segment i it runs
-    Hedge with a fixed learning rate. A new segment starts whenever the 
-    accumulated mixability gap reaches the budget.
+    The algorithm divides the T rounds into segments. Within a segment it runs
+    Hedge with a fixed learning rate. When the mixability gap added up over the
+    segment reaches the budget, a new segment starts: the rate is divided by phi
+    and all weights go back to 1/K.
 
-    IMPLEMENTATION: LOG-PARTITION RATIO FORMULATION (no incremental weights)
-        Instead of maintaining w_t incrementally and taking log(w_t) to evaluate
-        the mixability gap, we track the CUMULATIVE LOSSES WITHIN THE CURRENT
-        SEGMENT (S^k) and compute everything from scratch via log-sum-exp.
-
-    WHY THE INCREMENTAL APPROACH IS BUGGY:
-        After ~710 rounds of an expert consistently losing (eta=1), that
-        expert's weight underflows to 0.0 in float64.  Clipping to 1e-300
-        before taking log substitutes -690 for the correct -inf.  The
-        algorithm then thinks the losing expert has weight ~1e-300 instead of
-        the correct ~0, causing a premature weight switch ~3000 rounds early.
-        This produces the artifact of AdaHedge "beating" the best fixed expert
-        (impossible by definition of regret). Regret is negative, which is a 
-        clear sign of a bug. Regret = -1194.74
-
-    THE FIX -- KEY IDENTITY:
+    HOW THE MIXABILITY GAP IS COMPUTED:
         delta_t = w_t . ell_t + (1/eta) * log(w_t . exp(-eta ell_t))
                 = w_t . ell_t + (1/eta) * [log(Z_t) - log(Z_{t-1})]
 
         where  Z_{t-1} = sum_k exp(-eta * S^k)              (before round t)
                Z_t     = sum_k exp(-eta * (S^k + ell_t^k))  (after round t)
 
-        Both log-Z values are computed via stable log-sum-exp on the raw
-        segment losses.  No log of any individual weight is ever needed.
-        log(Z_t) is cached and reused as log(Z_{t-1}) for the next round.
+        S^k is the total loss of expert k within the current segment. Both logs
+        come from a stable log-sum-exp over S, so the log of a single weight is
+        never needed. log(Z_t) is kept and used as log(Z_{t-1}) in the next round.
+
+    WHY NOT UPDATE THE WEIGHTS ROUND BY ROUND:
+        The log of each weight must stay finite, so that needs a floor, such as
+        1e-300. But 1e-300 is exp(-690). In the adversarial regime the losing
+        expert falls about 2,000 losses behind, and the floor remembers only 690
+        of them. Its weight comes back about 3,300 rounds too early, and the
+        regret drops to about -1,300.
+
+        That number gives the mistake away. A learner that switches in time can
+        beat every single expert, but Hedge at one fixed rate can't. Its loss is
+        the mix loss, which is never below the best expert's, plus the
+        mixability gap, which is never below 0 (Lemma 1).
 
     Args:
         loss_matrix                        : shape (T, K), losses in [0,1].
@@ -381,19 +373,19 @@ def run_adahedge_algorithm(
     segment_boundary_round_indices = []
 
     # -- AdaHedge state --------------------------------------------------------
-    # Algorithm starts with eta = phi, then immediately divides by phi at the
-    # first segment, giving eta_1 = 1.
+    # The paper starts with eta = phi, and the first segment divides it by phi
+    # right away. So eta_1 = 1.
     current_learning_rate_eta = segment_learning_rate_decay_factor
     accumulated_mixability_gap_within_segment = 0.0
-    mixability_gap_budget_limit_for_segment   = 0.0   # set on first reset
+    mixability_gap_budget_limit_for_segment   = 0.0   # set when a segment starts
     running_cumulative_learner_loss           = 0.0
     eulers_number = np.exp(1.0)
 
-    # -- Per-segment cumulative losses (KEY DATA STRUCTURE) --------------------
+    # -- Total losses within the current segment --------------------------------
     #
     # S^k = sum of ell_s^k for all s in the current segment before round t.
     # Weights at round t:  w_t^k = exp(-eta * S^k) / Z_{t-1}
-    # Reset to zeros at each new segment (equivalent to resetting w to 1/K).
+    # Setting S to 0 at a new segment sets all weights back to 1/K.
     segment_cumulative_losses_per_expert = np.zeros(
         total_number_of_experts, dtype=np.float64
     )
@@ -408,7 +400,7 @@ def run_adahedge_algorithm(
     for round_index in range(total_number_of_rounds):
 
         # ---- Segment reset check ---------------------------------------------
-        # Condition: "if T=1 or Delta >= b(eta)"
+        # The paper's condition: t = 1 or Delta >= b(eta).
         should_start_new_segment = (
             round_index == 0
             or accumulated_mixability_gap_within_segment
@@ -427,12 +419,12 @@ def run_adahedge_algorithm(
 
             accumulated_mixability_gap_within_segment = 0.0
 
-            # Reset segment losses (= uniform weights 1/K)
+            # All weights go back to 1/K.
             segment_cumulative_losses_per_expert = np.zeros(
                 total_number_of_experts, dtype=np.float64
             )
 
-            # Reset cached log-Z: Z_0 = K => log(K)
+            # Z_0 = K again.
             log_normalisation_constant_at_previous_round = np.log(
                 float(total_number_of_experts)
             )
@@ -444,8 +436,8 @@ def run_adahedge_algorithm(
         # ---- Compute weights from scratch via log-sum-exp -------------------
         #
         # w_t^k = exp(-eta * S^k) / Z_{t-1}
-        # shift = max(-eta * S^k) keeps all exp() arguments <= 0.
-        # No clipping of any weight is ever needed.
+        # Subtracting max(-eta * S^k) gives the leading expert exp(0) = 1, so the
+        # sum is never 0 and no weight needs a floor.
         raw_log_weight_per_expert = (
             -current_learning_rate_eta * segment_cumulative_losses_per_expert
         )
@@ -478,14 +470,14 @@ def run_adahedge_algorithm(
         #
         # delta_t = w_t . ell_t + (1/eta) * log(w_t . exp(-eta ell_t))
         #
-        # Key identity (derivation via marginal likelihood factorisation):
+        # Put in w_t^k = exp(-eta S^k) / Z_{t-1}:
         #   log(w_t . exp(-eta ell_t))
         #     = log[ sum_k exp(-eta S^k) * exp(-eta ell_t^k) ] - log(Z_{t-1})
         #     = log[ sum_k exp(-eta * (S^k + ell_t^k)) ] - log(Z_{t-1})
         #     = log(Z_t) - log(Z_{t-1})
         #
-        # By Jensen's inequality (log is concave), log(Z_t) <= log(Z_{t-1}),
-        # so log(Z_t) - log(Z_{t-1}) <= 0, hence delta_t >= 0 (Lemma 1).
+        # delta_t is never below 0 (Lemma 1). Log is concave, so by Jensen's
+        # inequality log(w_t . exp(-eta ell_t)) >= -eta * (w_t . ell_t).
         raw_log_weight_per_expert_updated = (
             -current_learning_rate_eta * segment_cumulative_losses_per_expert
         )
@@ -509,7 +501,7 @@ def run_adahedge_algorithm(
         )
         accumulated_mixability_gap_within_segment += mixability_gap_at_current_round
 
-        # Cache log(Z_t) => becomes log(Z_{t-1}) for the next round
+        # log(Z_t) is log(Z_{t-1}) of the next round.
         log_normalisation_constant_at_previous_round = (
             log_normalisation_constant_at_current_round
         )
@@ -546,59 +538,36 @@ def run_adahedge_algorithm(
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  SECTION 4 -- HELPER: COMPUTE THEORETICAL REGRET BOUNDS
+#  SECTION 4 -- WHAT THE THEORY ALLOWS
 # ══════════════════════════════════════════════════════════════════════════════
 
-def compute_adahedge_theoretical_regret_bound(
-    cumulative_best_expert_losses: np.ndarray,
+def compute_adahedge_regret_limit(
+    number_of_segments_used: int,
     total_number_of_experts: int,
     segment_learning_rate_decay_factor: float = 2.0,
-) -> np.ndarray:
+) -> float:
     """
-    Compute the AdaHedge worst-case theoretical regret bound per round t.
+    The highest regret AdaHedge can have after m segments, for any losses in
+    [0, 1]. This is Lemma 4 of van Erven et al. (2011):
 
-    Full bound from Theorem 5 (van Erven et al. 2011):
-        R_T  <=  C(φ) · √(4/(e-1) · L*_T · ln K)  +  (φ/(φ-1)) · (1/(e-1) + 1) · ln K
+        R  <  2 ln K * (phi^m - 1)/(phi - 1)  +  m * (ln K/(e-1) + 1/8)
 
-    The additive O(ln K) correction dominates when L*_t is small (early
-    rounds).  Without it, the leading-order square-root term underestimates
-    the true bound and AdaHedge's empirical regret can appear to exceed its
-    own theoretical guarantee -- a misleading plotting artefact.
+    Theorem 5 bounds m by the best expert's loss. It gives the growth rate,
+    sqrt(L* ln K), but leaves its second term as O(ln(L*+2) ln K). Lemma 4 has
+    no open constants, and it's much tighter when few segments were needed.
 
     Args:
-        cumulative_best_expert_losses  : L*_t for each round t, shape (T,).
-        total_number_of_experts        : K.
-        segment_learning_rate_decay_factor : φ.
-
-    Returns:
-        theoretical_regret_upper_bound : shape (T,), full bound per t.
+        number_of_segments_used            : m, the first segment included.
+        total_number_of_experts            : K.
+        segment_learning_rate_decay_factor : phi.
     """
     phi = segment_learning_rate_decay_factor
-    eulers_number = np.exp(1.0)
-
-    # Leading constant C(φ) = φ · √(φ²−1) / (φ−1)  (from Theorem 5)
-    adahedge_leading_constant = (
-        phi * np.sqrt(phi**2 - 1.0) / (phi - 1.0)
+    m = number_of_segments_used
+    log_k = np.log(total_number_of_experts)
+    return float(
+        2.0 * log_k * (phi**m - 1.0) / (phi - 1.0)
+        + m * (log_k / (np.e - 1.0) + 1.0 / 8.0)
     )
-
-    # Leading-order term: C(φ) · √(4/(e−1) · L*_T · ln(K))
-    leading_order_term = adahedge_leading_constant * np.sqrt(
-        (4.0 / (eulers_number - 1.0))
-        * cumulative_best_expert_losses
-        * np.log(total_number_of_experts)
-    )
-
-    # Additive correction (lower-order term from Theorem 5):
-    #   (φ/(φ-1)) · (1/(e-1) + 1) · ln(K)
-    additive_correction = (
-        phi / (phi - 1.0)
-        * (1.0 / (eulers_number - 1.0) + 1.0)
-        * np.log(total_number_of_experts)
-    )
-
-    theoretical_regret_upper_bound = leading_order_term + additive_correction
-
-    return theoretical_regret_upper_bound
 
 
 def compute_fixed_hedge_worst_case_bound(
@@ -606,14 +575,12 @@ def compute_fixed_hedge_worst_case_bound(
     total_number_of_experts: int,
 ) -> np.ndarray:
     """
-    Compute the worst-case regret bound for Hedge with η = √(2 ln K / T).
+    Compute the worst-case regret bound for Hedge with η = √(8 ln K / T).
 
-    NOTE: This is an ENVELOPE bound -- it evaluates √(t · ln K / 2) at each
-    round t, which corresponds to the bound achieved by the BEST possible
-    fixed η for that specific horizon t.  Any single fixed-η Hedge run
-    (including η*(T)) may exceed this curve at intermediate rounds because
-    its η was tuned for the final T, not for each t.  This is expected and
-    does NOT indicate a bug.
+    Evaluated as √(t · ln K / 2) at every round t: what Hedge guarantees when its
+    rate is tuned to exactly t rounds. No single rate is tuned to all of them.
+    So a run with one fixed rate, η*(T) included, may cross this curve before
+    round T without breaking any theorem.
 
     Args:
         total_number_of_rounds  : T.
@@ -634,11 +601,11 @@ def compute_fixed_hedge_worst_case_bound(
 # ══════════════════════════════════════════════════════════════════════════════
 
 # ── Colour palette ────────────────────────────────────────────────────────────
-COLOR_ADAHEDGE           = "#F72585"   # Hot magenta    — the hero algorithm
-COLOR_BEST_EXPERT        = "#06D6A0"   # Emerald teal   — ground-truth lower bound
-COLOR_HEDGE_CONSERVATIVE = "#4CC9F0"   # Icy cyan       — η = 0.1 (too small)
+COLOR_ADAHEDGE           = "#F72585"   # Hot magenta    — the one to follow
+COLOR_BEST_EXPERT        = "#06D6A0"   # Emerald teal   — lowest total loss so far
+COLOR_HEDGE_CONSERVATIVE = "#4CC9F0"   # Icy cyan       — η = 0.1
 COLOR_HEDGE_MODERATE     = "#FF9F1C"   # Warm amber     — η = 0.5
-COLOR_HEDGE_AGGRESSIVE   = "#F77F00"   # Vivid orange   — η = 1.0 (too large)
+COLOR_HEDGE_AGGRESSIVE   = "#F77F00"   # Vivid orange   — η = 1.0
 COLOR_HEDGE_WORST_CASE   = "#4361EE"   # Indigo         — η = η*(T) optimal
 COLOR_HEDGE_POSTHOC      = "#9B5DE5"   # Soft violet    — η = η*(L*) post-hoc
 COLOR_THEORETICAL_BOUND  = "#666680"   # Muted grey     — dashed bound reference
@@ -662,7 +629,7 @@ _ALGO_LINESTYLE = {
     "Hedge η=η*(L*) post-hoc":   ":",
 }
 _ALGO_LINEWIDTH = {
-    "AdaHedge (φ=2)":            2.6,   # hero — noticeably thicker
+    "AdaHedge (φ=2)":            2.6,   # thicker than the rest
     "Hedge η=0.1":               1.3,
     "Hedge η=0.5":               1.3,
     "Hedge η=1.0":               1.3,
@@ -782,7 +749,7 @@ def plot_cumulative_regrets(
     regime_display_name: str,
     filename_prefix: str,
 ) -> None:
-    """Plot cumulative regret for all algorithms with the worst-case bound."""
+    """Plot cumulative regret, with the limit of a Hedge tuned to each t."""
     fig, ax = plt.subplots(figsize=(8, 5))
 
     T     = len(round_indices)
@@ -790,7 +757,7 @@ def plot_cumulative_regrets(
     ax.plot(
         round_indices, bound,
         color=COLOR_THEORETICAL_BOUND, linestyle="--", linewidth=1.4,
-        label=r"Worst-case bound $\sqrt{t\,\ln K\,/\,2}$", zorder=2,
+        label=r"Limit for Hedge tuned to $t$ rounds: $\sqrt{t\,\ln K\,/\,2}$", zorder=2,
     )
     for label, result in results_by_algorithm_name.items():
         is_hero = "AdaHedge" in label
@@ -822,24 +789,25 @@ def plot_adahedge_learning_rate_decay(
     regime_display_name: str,
     filename_prefix: str,
 ) -> None:
-    """Plot the AdaHedge learning rate η_t with segment-transition markers."""
+    """Plot the AdaHedge learning rate η_t, with a line at every reset."""
     eta_traj   = adahedge_result["learning_rate_at_each_round"]
     boundaries = adahedge_result["segment_boundary_round_indices"]
     n_segments = adahedge_result["total_number_of_segments_used"]
 
     fig, ax = plt.subplots(figsize=(8, 4))
 
-    for i, bnd in enumerate(boundaries):
+    # The first segment starts the run, so it isn't a reset.
+    for i, bnd in enumerate(boundaries[1:]):
         ax.axvline(
             x=bnd + 1, color=_ACCENT_AMBER, linestyle="--",
             alpha=0.50, linewidth=0.9,
-            label="Segment reset (Δ ≥ b(η))" if i == 0 else None,
+            label="Reset (Δ ≥ b(η))" if i == 0 else None,
         )
 
     ax.plot(
         round_indices, eta_traj,
         color=COLOR_ADAHEDGE, linewidth=2.2,
-        label=f"η_t  (AdaHedge, φ=2)  — {n_segments} segment(s)",
+        label=f"η_t  (AdaHedge, φ=2), segments: {n_segments}",
     )
 
     ax.set_yscale("log")
@@ -857,23 +825,73 @@ def plot_adahedge_learning_rate_decay(
 #  SECTION 6 -- SIMULATION RUNNER
 # ══════════════════════════════════════════════════════════════════════════════
 
+def compute_follow_the_leader_regret(loss_matrix: np.ndarray) -> float:
+    """
+    Final regret of always playing the expert with the lowest total loss so far,
+    shared equally when several are tied. The simplest learner there is: where
+    even this one has a low regret, the losses are easy.
+    """
+    total_losses = np.cumsum(loss_matrix, axis=0)
+    losses_before_round = np.vstack([np.zeros(loss_matrix.shape[1]), total_losses[:-1]])
+    is_leader = losses_before_round == losses_before_round.min(axis=1, keepdims=True)
+    weights = is_leader / is_leader.sum(axis=1, keepdims=True)
+    return float((weights * loss_matrix).sum() - total_losses[-1].min())
+
+
+def print_adahedge_details(
+    adahedge_result: dict,
+    loss_matrix: np.ndarray,
+    segment_learning_rate_decay_factor: float,
+) -> None:
+    """Print what the report says about one AdaHedge run."""
+    starts = adahedge_result["segment_boundary_round_indices"]
+    regret = adahedge_result["cumulative_regret_of_learner"]
+    number_of_segments = len(starts)
+    limit = compute_adahedge_regret_limit(
+        number_of_segments_used=number_of_segments,
+        total_number_of_experts=loss_matrix.shape[1],
+        segment_learning_rate_decay_factor=segment_learning_rate_decay_factor,
+    )
+    regret_at_segment_ends = regret[[*(start - 1 for start in starts[1:]), -1]]
+    regret_in_each_segment = np.diff(regret_at_segment_ends, prepend=0.0)
+
+    print(f"    -> Segments used: {number_of_segments}, so {number_of_segments - 1} resets")
+    print(f"    -> Segments start at rounds: {[start + 1 for start in starts]}")
+    print(f"    -> Final regret : {regret[-1]:.4f}")
+    print(f"    -> Highest regret possible (Lemma 4): {limit:.4f}")
+    print(f"    -> Regret after 200 rounds: {regret[199]:.4f}")
+    print(f"    -> Regret gained in each segment: {np.round(regret_in_each_segment, 2).tolist()}")
+
+    total_losses = loss_matrix.sum(axis=0)
+    leader_at_each_round = np.cumsum(loss_matrix, axis=0).argmin(axis=1)
+    rounds_behind = np.flatnonzero(leader_at_each_round != total_losses.argmin())
+    print(f"    -> Total loss of each expert: {total_losses.astype(int).tolist()}")
+    print(f"    -> The best expert was last behind in round: "
+          f"{rounds_behind[-1] + 1 if len(rounds_behind) else 'never'}")
+    print(f"    -> Regret of equal weights, never learning: {total_losses.mean() - total_losses.min():.4f}")
+    print(f"    -> Regret of following the leader: {compute_follow_the_leader_regret(loss_matrix):.4f}")
+
+
 def run_full_simulation_for_regime(
     loss_matrix: np.ndarray,
     regime_display_name: str,
     filename_prefix: str,
     segment_learning_rate_decay_factor: float = 2.0,
-) -> None:
+) -> dict:
     """
     Run a complete simulation experiment for a single loss regime.
 
-    Executes AdaHedge and multiple fixed-η Hedge variants, then generates
-    all three required plots (cumulative loss, regret, η-decay).
+    Runs AdaHedge and five fixed-η Hedge variants, then draws three plots: the
+    cumulative loss, the regret, and AdaHedge's learning rate.
 
     Args:
         loss_matrix                        : (T, K) loss matrix for this regime.
         regime_display_name                : Name for titles.
         filename_prefix                    : Filename prefix for saved plots.
         segment_learning_rate_decay_factor : φ for AdaHedge (default 2).
+
+    Returns:
+        The AdaHedge result, so main() can look closer at one regime.
     """
     total_number_of_rounds, total_number_of_experts = loss_matrix.shape
     round_indices = np.arange(1, total_number_of_rounds + 1, dtype=np.float64)
@@ -889,17 +907,13 @@ def run_full_simulation_for_regime(
         loss_matrix=loss_matrix,
         segment_learning_rate_decay_factor=segment_learning_rate_decay_factor,
     )
-    print(
-        f"    -> Segments used: {adahedge_result['total_number_of_segments_used']}"
-    )
-    print(
-        f"    -> Final regret : {adahedge_result['cumulative_regret_of_learner'][-1]:.4f}"
+    print_adahedge_details(
+        adahedge_result, loss_matrix, segment_learning_rate_decay_factor
     )
 
     # ── 2. Run fixed-eta Hedge variants ──────────────────────────────────────
     #
-    # Compute L*_T (total cumulative loss of best expert over all T rounds)
-    # needed for the post-hoc optimal eta.
+    # L*_T, the total loss of the best expert, sets the post-hoc eta.
     cumulative_expert_losses_final = np.sum(loss_matrix, axis=0)
     best_expert_total_cumulative_loss = np.min(cumulative_expert_losses_final)
 
@@ -917,18 +931,15 @@ def run_full_simulation_for_regime(
         8.0 * np.log(total_number_of_experts) / total_number_of_rounds
     )
 
-    # Post-hoc optimal eta (requires knowing L*_T in advance, i.e. "cheating"):
+    # Post-hoc optimal eta. It needs L*_T in advance, so it's cheating:
     #   eta* = ln(1 + sqrt(2*ln(K) / L*_T))
     #
-    # This is the formula from Cesa-Bianchi & Lugosi (2006) that achieves the
-    # regret bound sqrt(2*L*_T*ln(K)) + ln(K).
+    # This is the formula of Cesa-Bianchi & Lugosi (2006). Its regret is at most
+    # sqrt(2*L*_T*ln(K)) + ln(K). The AdaHedge paper uses the simpler
+    # sqrt(2*ln(K)/L*_T), which has the same bound (its footnote 1).
     #
-    # Paper footnote (Section 5): "Cesa-Bianchi and Lugosi use
-    # eta=ln(1+sqrt(2*ln(K)/L*_T)), but the same bound can be obtained for
-    # the simplified expression eta=sqrt(2*ln(K)/L*_T)."
-    # We use the original C&L formula as it is the primary theoretical reference.
-    #
-    # If L*_T = 0 (pathological, all zero losses), default to eta = 1.0.
+    # If the best expert never loses, L*_T is 0 and the formula divides by it.
+    # Then eta = 1.0.
     if best_expert_total_cumulative_loss > 1e-10:
         posthoc_optimal_learning_rate = np.log(
             1.0 + np.sqrt(
@@ -939,7 +950,7 @@ def run_full_simulation_for_regime(
     else:
         posthoc_optimal_learning_rate = 1.0
 
-    # Clip post-hoc eta at 1.0 -- the paper restricts eta in (0, 1] for analysis.
+    # The paper's bounds hold for eta in (0, 1].
     posthoc_optimal_learning_rate = min(posthoc_optimal_learning_rate, 1.0)
 
     fixed_learning_rate_values = {
@@ -959,9 +970,16 @@ def run_full_simulation_for_regime(
             learning_rate=fixed_eta,
         )
         all_results[algorithm_label] = hedge_result
+        fixed_rate_regret = hedge_result["cumulative_regret_of_learner"]
         print(
-            f"    -> Final regret : {hedge_result['cumulative_regret_of_learner'][-1]:.4f}"
+            f"    -> Final regret : {fixed_rate_regret[-1]:.4f}  "
+            f"(highest on the way: {fixed_rate_regret.max():.4f})"
         )
+
+    limit_when_tuned_to_all_rounds = compute_fixed_hedge_worst_case_bound(
+        total_number_of_rounds, total_number_of_experts
+    )[-1]
+    print(f"  Highest regret possible for eta*(T): {limit_when_tuned_to_all_rounds:.4f}")
 
     # ── 3. Extract best-expert cumulative losses (from AdaHedge result) ───────
     cumulative_best_expert_losses = adahedge_result["cumulative_loss_of_best_expert"]
@@ -993,6 +1011,7 @@ def run_full_simulation_for_regime(
     )
 
     print(f"  All good, Done with '{regime_display_name}'")
+    return adahedge_result
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1001,14 +1020,14 @@ def run_full_simulation_for_regime(
 
 def main():
     """
-    Main function.  Generates loss matrices for all three regimes and runs
-    the full simulation + plotting pipeline for each.
+    Draw the losses of all three regimes, run every algorithm on each, and make
+    the plots.
 
     Configuration:
-        T = 10 000 rounds   (consistent with paper experiments)
+        T = 10 000 rounds   (as in the paper's experiments)
         K = 4 experts       (stochastic and low-gap regimes)
-        K = 2 experts       (adversarial regime -- swap trick requires 2)
-        φ = 2               (as in paper experiments)
+        K = 2 experts       (adversarial regime: two experts swap roles)
+        φ = 2               (as in the paper's experiments)
     """
     total_number_of_rounds       = 10_000
     number_of_experts_standard   = 4      # For stochastic and low-gap regimes
@@ -1021,7 +1040,7 @@ def main():
         total_number_of_experts=number_of_experts_standard,
         rng=numpy_random_generator,
     )
-    run_full_simulation_for_regime(
+    stochastic_result = run_full_simulation_for_regime(
         loss_matrix=stochastic_loss_matrix,
         regime_display_name=(
             "Stochastic  "
@@ -1030,6 +1049,10 @@ def main():
         filename_prefix="stochastic",
         segment_learning_rate_decay_factor=phi,
     )
+    # Row i holds the weights of round i+1. The last row is never played.
+    weights = stochastic_result["expert_probability_allocation_weights"][:-1]
+    last_round_below = int(np.flatnonzero(weights[:, 0] < 0.99)[-1]) + 1
+    print(f"  Expert 0 has over 99% of the weight from round {last_round_below + 1} on")
 
     # ── 2. ADVERSARIAL REGIME ─────────────────────────────────────────────────
     print("\n[REGIME 2] Adversarial -- best expert swaps at t = T/2")
@@ -1037,7 +1060,7 @@ def main():
         total_number_of_rounds=total_number_of_rounds,
         rng=numpy_random_generator,
     )
-    run_full_simulation_for_regime(
+    adversarial_result = run_full_simulation_for_regime(
         loss_matrix=adversarial_loss_matrix,
         regime_display_name=(
             "Adversarial  "
@@ -1046,6 +1069,23 @@ def main():
         filename_prefix="adversarial",
         segment_learning_rate_decay_factor=phi,
     )
+    halfway = total_number_of_rounds // 2
+    weights = adversarial_result["expert_probability_allocation_weights"][:-1]
+    learner_loss = adversarial_result["cumulative_loss_of_learner"]
+    rounds_new_expert_leads = np.flatnonzero(weights[halfway:, 1] > 0.5)
+    loss_if_switched_at_swap = (
+        adversarial_loss_matrix[:halfway, 0].sum()
+        + adversarial_loss_matrix[halfway:, 1].sum()
+    )
+    if len(rounds_new_expert_leads):
+        print(f"  Rounds after the swap until the new best expert leads: {rounds_new_expert_leads[0]}")
+    else:
+        print("  The new best expert never takes the lead")
+    print(f"  Lead of the old best expert at the swap: "
+          f"{adversarial_loss_matrix[:halfway, 1].sum() - adversarial_loss_matrix[:halfway, 0].sum():.0f}")
+    print(f"  AdaHedge's loss before the swap: {learner_loss[halfway - 1]:.0f}, "
+          f"after it: {learner_loss[-1] - learner_loss[halfway - 1]:.0f}")
+    print(f"  Loss of a player who switches at the swap: {loss_if_switched_at_swap:.0f}")
 
     # ── 3. LOW-GAP STOCHASTIC REGIME ──────────────────────────────────────────
     print("\n[REGIME 3] Low-Gap Stochastic -- Bernoulli(0.49) vs Bernoulli(0.50)")
