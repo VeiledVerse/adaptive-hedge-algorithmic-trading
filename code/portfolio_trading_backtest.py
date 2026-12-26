@@ -46,12 +46,8 @@ from adahedge import (
     run_adahedge_algorithm,
     compute_adahedge_regret_limit,
 )
-import matplotlib
-matplotlib.use("Agg")
+import plot_style as style
 import matplotlib.pyplot as plt
-import matplotlib.gridspec as gridspec
-from matplotlib.ticker import FuncFormatter
-from matplotlib.colors import LinearSegmentedColormap
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -156,73 +152,35 @@ TRADING_DAYS_PER_YEAR = 252
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  SECTION 1 — DARK-THEME STYLE
+#  SECTION 1 — PLOT STYLE
 # ══════════════════════════════════════════════════════════════════════════════
 
-_BG    = "#0A0A14"
-_PANEL = "#0F0F1F"
-_SPINE = "#252540"
-_GRID  = "#1A1A30"
-_LABEL = "#D0D0EE"
-_TITLE = "#EEEEFF"
+ADAHEDGE_NAME = "AdaHedge (phi=2)"
 
-plt.rcParams.update({
-    "figure.facecolor":  _BG,    "axes.facecolor":    _PANEL,
-    "axes.edgecolor":    _SPINE, "axes.labelcolor":   _LABEL,
-    "axes.titlecolor":   _TITLE, "text.color":        _LABEL,
-    "xtick.color":       _LABEL, "ytick.color":       _LABEL,
-    "xtick.direction":   "out",  "ytick.direction":   "out",
-    "grid.color":        _GRID,  "grid.linestyle":    "-",
-    "grid.alpha":        1.0,    "grid.linewidth":    0.6,
-    "legend.facecolor":  _BG,    "legend.edgecolor":  _SPINE,
-    "legend.labelcolor": _LABEL, "legend.framealpha": 0.90,
-    "font.family":       "sans-serif", "font.size":   10,
-    "axes.titlesize":    12,     "axes.labelsize":    10,
-    "axes.titlepad":     10,     "lines.linewidth":   1.8,
-    "lines.antialiased": True,   "figure.dpi":        150,
-    "savefig.dpi":       150,    "savefig.facecolor": _BG,
-})
+# What AdaHedge is compared with: the name in the plots, and the line's colour.
+BENCHMARK_STYLES = {
+    "Buy-and-Hold EW":         ("Buy-and-hold", style.INK),
+    "Best Expert (Hindsight)": ("Best expert",  style.VIOLET),
+    "Equal Weight (all 36)":   ("Equal weight", style.GREY),
+    "Hedge eta=0.05":          ("η = 0.05",     style.TEAL),
+    "Hedge eta=eta*(T)":       ("η*(T)",        style.BLUE),
+    "Hedge eta=0.5":           ("η = 0.5",      style.OCHRE),
+}
 
-# ── Benchmark colour palette ───────────────────────────────────────────────────
-COLOR_ADAHEDGE        = "#F72585"    # Hot magenta   — the one to follow
-COLOR_BUYHOLD_EW      = "#06D6A0"    # Emerald teal  — passive baseline
-COLOR_BEST_EXPERT     = "#FFD166"    # Golden yellow — known only afterwards
-COLOR_UNIFORM_CRP     = "#4CC9F0"    # Icy cyan      — equal-weight reference
-COLOR_HEDGE_CONSERV   = "#B5E48C"    # Sage green    — eta=0.05 (very conservative)
-COLOR_HEDGE_MODERATE  = "#FF9F1C"    # Warm amber    — eta=0.5
-COLOR_HEDGE_WORST     = "#4361EE"    # Indigo        — worst-case optimal eta
-COLOR_THEORETICAL     = "#666680"    # Muted grey    — theory bound reference
-
-BENCHMARK_COLOR_MAP = {
-    "AdaHedge (phi=2)":        COLOR_ADAHEDGE,
-    "Buy-and-Hold EW":         COLOR_BUYHOLD_EW,
-    "Best Expert (Hindsight)": COLOR_BEST_EXPERT,
-    "Equal Weight (all 36)":   COLOR_UNIFORM_CRP,
-    "Hedge eta=0.05":          COLOR_HEDGE_CONSERV,
-    "Hedge eta=0.5":           COLOR_HEDGE_MODERATE,
-    "Hedge eta=eta*(T)":       COLOR_HEDGE_WORST,
+STRATEGY_DISPLAY_NAMES = {
+    STRATEGY_MOMENTUM:  "Momentum",
+    STRATEGY_MEANREV:   "Mean reversion",
+    STRATEGY_CROSSOVER: "Trend",
+    STRATEGY_BREAKOUT:  "Breakout",
 }
 
 
-def _apply_dark_axis_styling(ax, title: str, xlabel: str, ylabel: str) -> None:
-    """Apply consistent dark-theme styling to a matplotlib axis."""
-    ax.set_title(title, fontweight="bold")
-    ax.set_xlabel(xlabel, labelpad=6)
-    ax.set_ylabel(ylabel, labelpad=6)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    for spine_name in ("left", "bottom"):
-        ax.spines[spine_name].set_linewidth(0.8)
-    ax.grid(True, which="major", linewidth=0.6)
-    ax.tick_params(axis="both", which="major", length=4, width=0.8, pad=4)
+def _signed_percent(fraction: float) -> str:
+    return f"{fraction * 100:+.1f}%".replace("-", "−")
 
 
 def _save_plot_to_directory(figure_handle, filename_without_extension: str) -> None:
-    """Save figure to figures/ and close the handle."""
-    full_output_path = os.path.join(PLOTS_DIR, filename_without_extension + ".png")
-    figure_handle.savefig(full_output_path, bbox_inches="tight")
-    plt.close(figure_handle)
-    print(f"  [SAVED] {full_output_path}")
+    style.save(figure_handle, os.path.join(PLOTS_DIR, filename_without_extension + ".png"))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1465,6 +1423,27 @@ def compute_herfindahl_weight_concentration_index(
 #  SECTION 9 — PLOTTING
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _set_trading_dates(ax, dates: pd.DatetimeIndex, years_between_ticks: int = 1) -> None:
+    ax.set_xlim(pd.Timestamp(TRADING_START_DATE), dates[-1])
+    style.set_dates(ax, years_between_ticks)
+
+
+def _plot_one_line_per_strategy(
+    ax, dates: pd.DatetimeIndex, series_by_strategy: dict
+) -> list[tuple]:
+    """Draw every strategy, AdaHedge on top. Returns the labels for the line ends."""
+    labels = []
+    for strategy_name, (name, colour) in BENCHMARK_STYLES.items():
+        series = series_by_strategy[strategy_name]
+        ax.plot(dates, series, color=colour, linewidth=1.2)
+        labels.append((series[-1], name, colour, False))
+    series = series_by_strategy[ADAHEDGE_NAME]
+    ax.plot(dates, series, color=style.RED, linewidth=1.8)
+    labels.append((series[-1], "AdaHedge", style.RED, True))
+    _set_trading_dates(ax, dates)
+    return labels
+
+
 def plot_cumulative_wealth_comparison(
     all_strategy_results: dict,
     return_day_date_index: pd.DatetimeIndex,
@@ -1472,35 +1451,26 @@ def plot_cumulative_wealth_comparison(
     """
     Plot 1: Cumulative wealth comparison for all 7 strategies and benchmarks.
     """
-    fig, ax = plt.subplots(figsize=(13, 6))
+    wealth_paths = {
+        name: result["cumulative_wealth_path"]
+        for name, result in all_strategy_results.items()
+    }
 
-    for strategy_name, result in all_strategy_results.items():
-        wealth  = result["cumulative_wealth_path"]
-        color   = BENCHMARK_COLOR_MAP.get(strategy_name, "#FFFFFF")
-        is_hero = "AdaHedge" in strategy_name
-
-        ax.plot(
-            return_day_date_index, wealth,
-            color=color,
-            linewidth=2.6 if is_hero else 1.4,
-            alpha=1.0 if is_hero else 0.72,
-            zorder=10 if is_hero else 3,
-            label=strategy_name,
-        )
-
-    ax.axhline(
-        y=INITIAL_PORTFOLIO_WEALTH_DOLLARS, color=_SPINE,
-        linewidth=0.9, linestyle="--", alpha=0.5, label="Initial capital"
-    )
-    ax.legend(loc="upper left", fontsize=8, borderpad=0.6, labelspacing=0.4)
-    _apply_dark_axis_styling(
+    fig, ax = plt.subplots(figsize=(style.FULL_WIDTH, 3.6))
+    ax.axhline(INITIAL_PORTFOLIO_WEALTH_DOLLARS, color=style.SOFT_INK, linewidth=0.8)
+    labels = _plot_one_line_per_strategy(ax, return_day_date_index, wealth_paths)
+    ax.set_ylim(0, None)
+    ax.yaxis.set_major_formatter(lambda y, _: f"${y:,.0f}")
+    style.set_title(
         ax,
-        title="Cumulative Portfolio Wealth — US Sector ETFs (2019–2026)",
-        xlabel="Date",
-        ylabel=f"Wealth (USD, starting from ${INITIAL_PORTFOLIO_WEALTH_DOLLARS:,.0f})",
+        f"${INITIAL_PORTFOLIO_WEALTH_DOLLARS:,.0f} becomes "
+        f"${wealth_paths[ADAHEDGE_NAME][-1]:,.0f} with AdaHedge, "
+        f"${wealth_paths['Buy-and-Hold EW'][-1]:,.0f} with buy-and-hold",
+        "Wealth after costs, on nine US sector funds.",
     )
-    ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"${x:,.0f}"))
-    fig.tight_layout()
+    style.label_line_ends(ax, return_day_date_index[-1], [
+        (end, f"{name}  ${end:,.0f}", colour, bold) for end, name, colour, bold in labels
+    ])
     _save_plot_to_directory(fig, "trading-01-cumulative-wealth")
 
 
@@ -1522,99 +1492,63 @@ def plot_weight_evolution_heatmaps(
     total_return_days = adahedge_weight_history.shape[0] - 1
     weights           = adahedge_weight_history[:total_return_days]   # (T, 36)
 
-    # Compute strategy marginal: sum weights over all assets for each strategy
-    strategy_marginal_weights = np.zeros((total_return_days, NUMBER_OF_STRATEGY_TYPES))
-    for strategy_index in range(NUMBER_OF_STRATEGY_TYPES):
-        strategy_mask = (EXPERT_STRATEGY_INDEX_ARRAY == strategy_index)
-        strategy_marginal_weights[:, strategy_index] = weights[:, strategy_mask].sum(axis=1)
-
-    # Compute asset marginal: sum weights over all strategies for each asset
-    asset_marginal_weights = np.zeros((total_return_days, NUMBER_OF_ASSETS_IN_BASKET))
-    for asset_index in range(NUMBER_OF_ASSETS_IN_BASKET):
-        asset_mask = (EXPERT_ASSET_INDEX_ARRAY == asset_index)
-        asset_marginal_weights[:, asset_index] = weights[:, asset_mask].sum(axis=1)
-
-    # Custom colormap: dark navy -> vivid magenta (matching hero colour)
-    adahedge_heatmap_colormap = LinearSegmentedColormap.from_list(
-        "adahedge_heatmap", [_PANEL, "#7B2D8B", COLOR_ADAHEDGE], N=256
+    # Sum over all assets for each strategy, and over all strategies for each asset
+    weights_by_strategy_and_asset = weights.reshape(
+        total_return_days, NUMBER_OF_STRATEGY_TYPES, NUMBER_OF_ASSETS_IN_BASKET
     )
+    strategy_marginal_weights = weights_by_strategy_and_asset.sum(axis=2)
+    asset_marginal_weights    = weights_by_strategy_and_asset.sum(axis=1)
 
-    # Select x-axis tick positions (about 12 evenly spaced date labels)
-    date_tick_indices = np.linspace(0, total_return_days - 1, 12, dtype=int)
-    date_tick_labels  = [
-        return_day_date_index[i].strftime("%Y-%m") for i in date_tick_indices
-    ]
+    strategy_names = [STRATEGY_DISPLAY_NAMES[s] for s in ALL_STRATEGY_TYPES]
+    years          = np.unique(return_day_date_index.year)
+    year_starts    = np.searchsorted(return_day_date_index.year, years)
 
-    # Short expert labels for the y-axis of the full heatmap
-    expert_short_labels = [
-        f"{ALL_STRATEGY_TYPES[si].split('_')[0][:3]}|{SECTOR_ETF_TICKERS[ai]}"
-        for si in range(NUMBER_OF_STRATEGY_TYPES)
-        for ai in range(NUMBER_OF_ASSETS_IN_BASKET)
-    ]
+    fig  = plt.figure(figsize=(style.FULL_WIDTH, 7.4))
+    grid = fig.add_gridspec(2, 2, height_ratios=[3.1, 1.0])
+    ax_full     = fig.add_subplot(grid[0, :])
+    ax_strategy = fig.add_subplot(grid[1, 0])
+    ax_asset    = fig.add_subplot(grid[1, 1])
 
-    fig = plt.figure(figsize=(18, 13))
-    grid_spec = gridspec.GridSpec(
-        2, 2, height_ratios=[2.2, 1.0], hspace=0.38, wspace=0.30,
-        figure=fig
-    )
+    for ax, panel_weights, row_labels, title, years_between_ticks in (
+        (ax_full, weights, SECTOR_ETF_TICKERS * NUMBER_OF_STRATEGY_TYPES,
+         "All 36 experts", 1),
+        (ax_strategy, strategy_marginal_weights, strategy_names, "Added up by rule", 2),
+        (ax_asset, asset_marginal_weights, SECTOR_ETF_TICKERS, "Added up by fund", 2),
+    ):
+        # One scale for all three panels, so one colour means one share.
+        image = ax.imshow(
+            panel_weights.T, aspect="auto", cmap=style.RED_SCALE, vmin=0, vmax=1,
+            interpolation="nearest",   # or neighbouring experts would blend
+        )
+        ax.grid(False)
+        ax.set_yticks(range(len(row_labels)), row_labels)
+        ax.set_xticks(year_starts[::years_between_ticks], years[::years_between_ticks])
+        style.set_panel_title(ax, title)
+    ax_full.tick_params(axis="y", labelsize=6.5)
 
-    # ── Panel A: full 36-expert heatmap ───────────────────────────────────────
-    ax_full = fig.add_subplot(grid_spec[0, :])   # spans both columns
-    max_weight_for_scale = max(weights.max(), 1.0 / TOTAL_NUMBER_OF_EXPERTS * 3)
+    for strategy_index, name in enumerate(strategy_names):
+        first_row = strategy_index * NUMBER_OF_ASSETS_IN_BASKET
+        if strategy_index > 0:
+            ax_full.axhline(first_row - 0.5, color=style.GREY, linewidth=0.7)
+        ax_full.text(
+            -0.055, first_row + (NUMBER_OF_ASSETS_IN_BASKET - 1) / 2, name,
+            transform=ax_full.get_yaxis_transform(),
+            rotation=90, va="center", ha="right",
+        )
 
-    image_full = ax_full.imshow(
-        weights.T, aspect="auto",
-        cmap=adahedge_heatmap_colormap,
-        vmin=0, vmax=max_weight_for_scale,
-        interpolation="nearest",
-    )
-    ax_full.set_yticks(range(TOTAL_NUMBER_OF_EXPERTS))
-    ax_full.set_yticklabels(expert_short_labels, fontsize=5.5)
-    ax_full.set_xticks(date_tick_indices)
-    ax_full.set_xticklabels(date_tick_labels, rotation=40, ha="right", fontsize=7)
-    ax_full.set_title("AdaHedge Expert Weights — All 36 Experts", fontweight="bold", pad=8)
-    ax_full.set_xlabel("Date", labelpad=5)
-    ax_full.set_ylabel("Expert (Strategy | ETF)", labelpad=5)
-    fig.colorbar(image_full, ax=ax_full, fraction=0.008, pad=0.01, label="Weight w_t^e")
+    fig.colorbar(
+        image, ax=[ax_full, ax_strategy, ax_asset], location="bottom",
+        shrink=0.4, aspect=30, pad=0.02, format=lambda share, _: f"{share:.0%}",
+    ).outline.set_visible(False)
 
-    # ── Panel B: strategy marginal ─────────────────────────────────────────────
-    ax_strategy = fig.add_subplot(grid_spec[1, 0])
-    strategy_short_labels = [s.replace("_", " ") for s in ALL_STRATEGY_TYPES]
-
-    image_strategy = ax_strategy.imshow(
-        strategy_marginal_weights.T, aspect="auto",
-        cmap=adahedge_heatmap_colormap, vmin=0, vmax=1,
-        interpolation="nearest",
-    )
-    ax_strategy.set_yticks(range(NUMBER_OF_STRATEGY_TYPES))
-    ax_strategy.set_yticklabels(strategy_short_labels, fontsize=8)
-    ax_strategy.set_xticks(date_tick_indices)
-    ax_strategy.set_xticklabels(date_tick_labels, rotation=40, ha="right", fontsize=7)
-    ax_strategy.set_title("Strategy Marginal  (Sum weight by strategy)", fontweight="bold", pad=6)
-    ax_strategy.set_xlabel("Date", labelpad=5)
-    ax_strategy.set_ylabel("Strategy", labelpad=5)
-    fig.colorbar(image_strategy, ax=ax_strategy, fraction=0.035, pad=0.02, label="Sum weight")
-
-    # ── Panel C: asset (ETF) marginal ─────────────────────────────────────────
-    ax_asset = fig.add_subplot(grid_spec[1, 1])
-
-    image_asset = ax_asset.imshow(
-        asset_marginal_weights.T, aspect="auto",
-        cmap=adahedge_heatmap_colormap, vmin=0, vmax=1,
-        interpolation="nearest",
-    )
-    ax_asset.set_yticks(range(NUMBER_OF_ASSETS_IN_BASKET))
-    ax_asset.set_yticklabels(SECTOR_ETF_TICKERS, fontsize=8)
-    ax_asset.set_xticks(date_tick_indices)
-    ax_asset.set_xticklabels(date_tick_labels, rotation=40, ha="right", fontsize=7)
-    ax_asset.set_title("Asset Marginal  (Sum weight by ETF)", fontweight="bold", pad=6)
-    ax_asset.set_xlabel("Date", labelpad=5)
-    ax_asset.set_ylabel("ETF", labelpad=5)
-    fig.colorbar(image_asset, ax=ax_asset, fraction=0.035, pad=0.02, label="Sum weight")
-
-    fig.suptitle(
-        "AdaHedge Weight Evolution Heatmaps — Full + Strategy + Asset Marginals",
-        fontsize=13, fontweight="bold", color=_TITLE, y=1.005,
+    mean_weights = weights.mean(axis=0)
+    top_expert   = int(mean_weights.argmax())
+    top_fund     = SECTOR_ETF_DISPLAY_NAMES[SECTOR_ETF_TICKERS[EXPERT_ASSET_INDEX_ARRAY[top_expert]]]
+    style.set_figure_title(
+        fig,
+        f"One expert holds {mean_weights[top_expert]:.0%} of the weight on average: "
+        f"{strategy_names[EXPERT_STRATEGY_INDEX_ARRAY[top_expert]]} on {top_fund}",
+        "AdaHedge's weights, day by day.",
     )
     _save_plot_to_directory(fig, "trading-02-weight-heatmaps")
 
@@ -1626,80 +1560,65 @@ def plot_net_asset_positions_overlaid_on_prices(
     return_day_date_index: pd.DatetimeIndex,
 ) -> None:
     """
-    Plot 3: AdaHedge net asset positions overlaid on normalised ETF prices.
+    Plot 3: each ETF's price, and below it AdaHedge's net position in it.
 
-    For each of the 9 ETFs, shows:
-        Left y-axis:  normalised price (price / price on first return day = 1.0)
-        Right y-axis: net portfolio position (magenta fill = long, blue fill = short)
+    Prices start at 1 and share a log scale, so the same height is the same gain
+    in every panel. Positions run from -1 (all short) to 1 (all long).
     """
     net_position_per_asset_over_time = compute_net_positions_per_asset(
         adahedge_weight_history, expert_signal_matrix
     )
 
     # Normalise prices to 1.0 on the first return day (row 1 of price_matrix)
-    first_day_prices    = price_matrix[1, :]           # shape (N_assets,)
-    normalised_prices   = price_matrix[1:] / first_day_prices[np.newaxis, :]  # (T, N_assets)
+    normalised_prices = price_matrix[1:] / price_matrix[1]   # (T, N_assets)
 
-    number_of_subplot_columns = 3
-    number_of_subplot_rows    = (NUMBER_OF_ASSETS_IN_BASKET + number_of_subplot_columns - 1) \
-                                 // number_of_subplot_columns
-
-    fig, subplot_axes = plt.subplots(
-        number_of_subplot_rows, number_of_subplot_columns,
-        figsize=(16, 4.5 * number_of_subplot_rows),
+    # Placed by hand: a price and its position sit close, the funds far apart.
+    fig  = plt.figure(figsize=(style.FULL_WIDTH, 6.6), layout="none")
+    grid = fig.add_gridspec(
+        3, 3, left=0.065, right=0.99, top=0.885, bottom=0.04, hspace=0.27, wspace=0.07
     )
-    subplot_axes_flat = subplot_axes.ravel()
 
     for asset_index, ticker_symbol in enumerate(SECTOR_ETF_TICKERS):
-        ax_price    = subplot_axes_flat[asset_index]
-        ax_position = ax_price.twinx()
+        cell                  = grid[asset_index // 3, asset_index % 3]
+        ax_price, ax_position = cell.subgridspec(2, 1, hspace=0.06).subplots(sharex=True)
 
-        # ETF normalised price
         ax_price.plot(
-            return_day_date_index,
-            normalised_prices[:, asset_index],
-            color=COLOR_BUYHOLD_EW, linewidth=1.3, alpha=0.85, label="Norm. Price",
+            return_day_date_index, normalised_prices[:, asset_index],
+            color=style.INK, linewidth=0.9,
         )
-
-        # Net position: positive (long) and negative (short) as filled areas
-        asset_net_positions = net_position_per_asset_over_time[:, asset_index]
+        ax_price.set_yscale("log", base=2)
+        ax_price.set_ylim(0.4, 8)
+        ax_price.set_yticks([1, 2, 4], ["1", "2", "4"])
+        ax_price.minorticks_off()
+        ax_price.tick_params(axis="x", length=0)
+        ax_price.spines["bottom"].set_visible(False)
 
         ax_position.fill_between(
-            return_day_date_index, 0, asset_net_positions,
-            where=(asset_net_positions >= 0),
-            color=COLOR_ADAHEDGE, alpha=0.38, label="Long (net > 0)",
+            return_day_date_index, 0, net_position_per_asset_over_time[:, asset_index],
+            color=style.RED, linewidth=0,
         )
-        ax_position.fill_between(
-            return_day_date_index, 0, asset_net_positions,
-            where=(asset_net_positions < 0),
-            color=COLOR_HEDGE_WORST, alpha=0.38, label="Short (net < 0)",
+        ax_position.set_ylim(-1, 1)
+        ax_position.set_yticks([-1, 0, 1], ["−1", "0", "1"])
+        _set_trading_dates(ax_position, return_day_date_index, years_between_ticks=2)
+
+        style.set_panel_title(
+            ax_price, f"{SECTOR_ETF_DISPLAY_NAMES[ticker_symbol]} ({ticker_symbol})"
         )
-        ax_position.axhline(y=0, color=_SPINE, linewidth=0.7, linestyle="--")
-        ax_position.set_ylim(-1.05, 1.05)
-        ax_position.set_yticks([-1, -0.5, 0, 0.5, 1])
-        ax_position.tick_params(axis="y", labelsize=7, colors=COLOR_ADAHEDGE)
-        ax_position.set_ylabel("Net Position", color=COLOR_ADAHEDGE, fontsize=7, labelpad=4)
+        if asset_index % 3 != 0:
+            ax_price.tick_params(labelleft=False)
+            ax_position.tick_params(labelleft=False)
 
-        ax_price.set_title(
-            f"{ticker_symbol} — {SECTOR_ETF_DISPLAY_NAMES[ticker_symbol]}",
-            fontweight="bold", fontsize=9,
-        )
-        ax_price.set_xlabel("Date", fontsize=7, labelpad=4)
-        ax_price.set_ylabel("Norm. Price", color=COLOR_BUYHOLD_EW, fontsize=7, labelpad=4)
-        ax_price.tick_params(axis="x", rotation=30, labelsize=7)
-        ax_price.tick_params(axis="y", labelsize=7, colors=COLOR_BUYHOLD_EW)
-        ax_price.spines["top"].set_visible(False)
-        ax_price.grid(True, linewidth=0.4, alpha=0.7)
-
-    # Hide unused subplot cells
-    for unused_idx in range(NUMBER_OF_ASSETS_IN_BASKET, len(subplot_axes_flat)):
-        subplot_axes_flat[unused_idx].set_visible(False)
-
-    fig.suptitle(
-        "AdaHedge Net Asset Positions Overlaid on Normalised ETF Prices",
-        fontsize=12, fontweight="bold", color=_TITLE, y=1.01,
+    biggest       = int(np.abs(net_position_per_asset_over_time).mean(axis=0).argmax())
+    signs         = np.sign(net_position_per_asset_over_time[:, biggest])
+    signs         = signs[signs != 0]
+    times_flipped = int((signs[1:] != signs[:-1]).sum())
+    style.set_figure_title(
+        fig,
+        f"AdaHedge's biggest bet is {SECTOR_ETF_DISPLAY_NAMES[SECTOR_ETF_TICKERS[biggest]]}, "
+        f"and it changes sides {times_flipped} times",
+        "Dark: the fund's price, starting at 1. Red: AdaHedge's position in it, "
+        "long above 0, short below.",
     )
-    fig.tight_layout()
     _save_plot_to_directory(fig, "trading-03-net-positions")
 
 
@@ -1708,39 +1627,38 @@ def plot_rolling_sharpe_ratio_comparison(
     return_day_date_index: pd.DatetimeIndex,
 ) -> None:
     """
-    Plot 4: Rolling 60-day Sharpe ratio comparison for all strategies.
-    """
-    fig, ax = plt.subplots(figsize=(13, 5))
-    ax.axhline(y=0, color=_SPINE, linewidth=0.8, linestyle="--", alpha=0.5)
+    Plot 4: Rolling 60-day Sharpe ratio of AdaHedge against each other strategy.
 
-    for strategy_name, result in all_strategy_results.items():
-        rolling_sharpe  = compute_rolling_annualised_sharpe_ratio(
+    One panel each, because seven lines that cross all the time hide each other.
+    """
+    rolling_sharpes = {
+        name: compute_rolling_annualised_sharpe_ratio(
             daily_gross_return_rates=result["daily_gross_portfolio_return_rates"],
             daily_cost_fractions=result["daily_transaction_cost_fractions"],
         )
-        color   = BENCHMARK_COLOR_MAP.get(strategy_name, "#FFFFFF")
-        is_hero = "AdaHedge" in strategy_name
+        for name, result in all_strategy_results.items()
+    }
+    adahedge_sharpe = np.asarray(rolling_sharpes[ADAHEDGE_NAME], dtype=float)
 
-        ax.plot(
-            return_day_date_index, rolling_sharpe,
-            color=color,
-            linewidth=2.4 if is_hero else 1.2,
-            alpha=1.0 if is_hero else 0.65,
-            zorder=10 if is_hero else 3,
-            label=strategy_name,
-        )
-
-    ax.legend(loc="lower right", fontsize=8, borderpad=0.6, labelspacing=0.4)
-    _apply_dark_axis_styling(
-        ax,
-        title=(
-            f"Rolling {ROLLING_SHARPE_WINDOW_SIZE_IN_DAYS}-Day Sharpe Ratio "
-            "(Risk-Free Rate = 0)"
-        ),
-        xlabel="Date",
-        ylabel=f"Annualised Sharpe (rolling {ROLLING_SHARPE_WINDOW_SIZE_IN_DAYS}d)",
+    fig, axes = plt.subplots(
+        2, 3, figsize=(style.FULL_WIDTH, 3.9), sharex=True, sharey=True
     )
-    fig.tight_layout()
+    for ax, (strategy_name, (name, colour)) in zip(axes.flat, BENCHMARK_STYLES.items()):
+        ax.axhline(0, color=style.SOFT_INK, linewidth=0.8)
+        ax.plot(return_day_date_index, rolling_sharpes[strategy_name],
+                color=colour, linewidth=0.9)
+        ax.plot(return_day_date_index, adahedge_sharpe, color=style.RED, linewidth=1.0)
+        _set_trading_dates(ax, return_day_date_index, years_between_ticks=2)
+        style.set_panel_title(ax, name)
+
+    known          = adahedge_sharpe[np.isfinite(adahedge_sharpe)]
+    share_negative = float((known < 0).mean())
+    style.set_figure_title(
+        fig,
+        f"AdaHedge's {ROLLING_SHARPE_WINDOW_SIZE_IN_DAYS}-day Sharpe ratio is below 0 "
+        f"on {share_negative:.0%} of days",
+        "Red: AdaHedge, the same in every panel. The other line: the strategy named above.",
+    )
     _save_plot_to_directory(fig, "trading-04-rolling-sharpe")
 
 
@@ -1751,33 +1669,22 @@ def plot_drawdown_comparison(
     """
     Plot 5: Portfolio drawdown over time for all strategies.
     """
-    fig, ax = plt.subplots(figsize=(13, 5))
-    ax.axhline(y=0, color=_SPINE, linewidth=0.7, alpha=0.4)
+    drawdowns = {
+        name: compute_drawdown_series_from_wealth_path(result["cumulative_wealth_path"])
+        for name, result in all_strategy_results.items()
+    }
 
-    for strategy_name, result in all_strategy_results.items():
-        drawdown_series = compute_drawdown_series_from_wealth_path(
-            result["cumulative_wealth_path"]
-        ) * 100.0   # convert to percent
-
-        color   = BENCHMARK_COLOR_MAP.get(strategy_name, "#FFFFFF")
-        is_hero = "AdaHedge" in strategy_name
-
-        ax.plot(
-            return_day_date_index, drawdown_series,
-            color=color,
-            linewidth=2.4 if is_hero else 1.2,
-            alpha=1.0 if is_hero else 0.65,
-            zorder=10 if is_hero else 3,
-            label=strategy_name,
-        )
-
-    ax.legend(loc="lower left", fontsize=8, borderpad=0.6, labelspacing=0.4)
-    ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:.0f}%"))
-    _apply_dark_axis_styling(
-        ax, title="Portfolio Drawdown Over Time",
-        xlabel="Date", ylabel="Drawdown (%)",
+    fig, ax = plt.subplots(figsize=(style.FULL_WIDTH, 3.4))
+    labels = _plot_one_line_per_strategy(ax, return_day_date_index, drawdowns)
+    ax.set_ylim(None, 0)
+    ax.yaxis.set_major_formatter(lambda y, _: f"{y:.0%}".replace("-", "−"))
+    style.set_title(
+        ax,
+        f"AdaHedge falls {-drawdowns[ADAHEDGE_NAME].min():.0%} from its highest point, "
+        f"buy-and-hold {-drawdowns['Buy-and-Hold EW'].min():.0%}",
+        "How far each strategy is below its own highest point so far.",
     )
-    fig.tight_layout()
+    style.label_line_ends(ax, return_day_date_index[-1], labels)
     _save_plot_to_directory(fig, "trading-05-drawdowns")
 
 
@@ -1859,38 +1766,35 @@ def plot_regret_vs_number_of_experts_sensitivity(
     std_regrets_array     = np.array(std_final_regrets_per_n)
     theory_bounds_array   = np.array(theoretical_bounds_per_n)
 
-    fig, ax = plt.subplots(figsize=(9, 5))
-
+    fig, ax = plt.subplots(figsize=(style.FULL_WIDTH, 3.0))
     ax.plot(
         expert_count_array, theory_bounds_array,
-        color=COLOR_THEORETICAL, linestyle="--", linewidth=1.8,
-        label="Highest regret possible (Lemma 4)",
-        zorder=2,
+        color=style.SOFT_INK, linestyle=(0, (6, 4)), linewidth=1.0,
     )
     ax.errorbar(
-        expert_count_array, mean_regrets_array,
-        yerr=std_regrets_array,
-        color=COLOR_ADAHEDGE, linewidth=2.2,
-        marker="o", markersize=7,
-        capsize=4, capthick=1.5, elinewidth=1.2,
-        label=(
-            f"AdaHedge realised regret "
-            f"(mean ± std, {number_of_random_trials_per_size} random subsets)"
-        ),
-        zorder=5,
+        expert_count_array, mean_regrets_array, yerr=std_regrets_array,
+        color=style.RED, linewidth=1.8, elinewidth=1.0, marker="o", markersize=4.5,
+        clip_on=False, zorder=3,
     )
-
     ax.set_xscale("log", base=2)
-    ax.set_xticks(expert_subset_sizes_to_evaluate)
-    ax.set_xticklabels([str(n) for n in expert_subset_sizes_to_evaluate])
-    ax.legend(loc="upper left", fontsize=9, borderpad=0.6)
-    _apply_dark_axis_styling(
-        ax,
-        title="Sensitivity: AdaHedge Regret vs. Number of Experts N",
-        xlabel="Number of Experts N  (log₂ scale)",
-        ylabel=r"Final Cumulative Regret $R_T$",
+    ax.set_xticks(
+        expert_subset_sizes_to_evaluate, [str(n) for n in expert_subset_sizes_to_evaluate]
     )
-    fig.tight_layout()
+    ax.minorticks_off()
+    ax.set_xlim(1, expert_count_array[-1])
+    ax.set_xlabel("Number of experts")
+    ax.set_ylim(0, None)
+    style.set_title(
+        ax,
+        f"With all {TOTAL_NUMBER_OF_EXPERTS} experts, regret is {mean_regrets_array[-1]:.2f} "
+        f"and can't pass {theory_bounds_array[-1]:.2f}",
+        f"AdaHedge's regret, mean and spread over {number_of_random_trials_per_size} "
+        "random picks. Each reset raises the limit.",
+    )
+    style.label_line_ends(ax, expert_count_array[-1], [
+        (theory_bounds_array[-1], "limit (Lemma 4)", style.SOFT_INK, False),
+        (mean_regrets_array[-1], "AdaHedge", style.RED, True),
+    ])
     _save_plot_to_directory(fig, "trading-06-regret-vs-n-experts")
 
 
@@ -1905,7 +1809,7 @@ def plot_transaction_cost_sweep_analysis(
 
     How much of the result is costs? The weights are the same at every level,
     because the learner never sees costs. Only what's taken off changes. The
-    thicker line is the 10 bp the rest of the project uses.
+    red line is the 10 bp the rest of the project uses.
     """
     total_number_of_return_days = expert_trading_return_matrix.shape[0]
 
@@ -1915,14 +1819,18 @@ def plot_transaction_cost_sweep_analysis(
     ])
 
     cost_level_display_labels = ["c=0  (no cost)", "c=5bp", "c=10bp  (base)", "c=25bp"]
-    cost_level_line_colors    = ["#06D6A0", "#FFD166", "#F72585", "#FF4D00"]
+    cost_level_plot_labels    = ["no costs", "5 bp", "10 bp", "25 bp"]
 
     print("\n  [COST SWEEP] c in {0, 5, 10, 25 bp} ...")
 
-    fig, (ax_wealth, ax_sharpe) = plt.subplots(1, 2, figsize=(16, 5))
+    fig, (ax_wealth, ax_sharpe) = plt.subplots(
+        2, 1, figsize=(style.FULL_WIDTH, 5.4), sharex=True, height_ratios=[1.5, 1.0]
+    )
+    wealth_labels, yearly_returns, rolling_sharpes = [], {}, []
 
-    for cost_coefficient, line_color, display_label in zip(
-        TRANSACTION_COST_SWEEP_LEVELS, cost_level_line_colors, cost_level_display_labels
+    for cost_coefficient, line_color, display_label, plot_label in zip(
+        TRANSACTION_COST_SWEEP_LEVELS, style.RED_STEPS,
+        cost_level_display_labels, cost_level_plot_labels,
     ):
         daily_cost_fractions = compute_daily_transaction_costs_on_net_positions(
             expert_weight_history=adahedge_weight_history,
@@ -1943,21 +1851,22 @@ def plot_transaction_cost_sweep_analysis(
         )
 
         is_base_case = abs(cost_coefficient - TRANSACTION_COST_BASE_COEFFICIENT) < 1e-6
-        line_width   = 2.5 if is_base_case else 1.4
-
         ann_ret_pct  = performance_metrics["annualised_cagr_fraction"] * 100
         sharpe_value = performance_metrics["sharpe_ratio_risk_free_zero"]
 
         ax_wealth.plot(
             return_day_date_index, wealth_path,
-            color=line_color, linewidth=line_width,
-            label=f"{display_label}  (ann.ret={ann_ret_pct:.1f}%)",
+            color=line_color, linewidth=1.8 if is_base_case else 1.1,
+            zorder=3 if is_base_case else 2,
         )
-        ax_sharpe.plot(
-            return_day_date_index, rolling_sharpe,
-            color=line_color, linewidth=line_width,
-            label=f"{display_label}  (Sharpe={sharpe_value:.2f})",
-        )
+        yearly_returns[plot_label] = _signed_percent(ann_ret_pct / 100)
+        wealth_labels.append((
+            wealth_path[-1], f"{plot_label}  {yearly_returns[plot_label]} a year",
+            line_color, is_base_case,
+        ))
+        rolling_sharpes.append(rolling_sharpe)
+        if is_base_case:
+            ax_sharpe.plot(return_day_date_index, rolling_sharpe, color=style.RED, linewidth=1.0)
 
         print(
             f"    {display_label:<20} -> ann.ret={ann_ret_pct:.2f}%, "
@@ -1965,34 +1874,29 @@ def plot_transaction_cost_sweep_analysis(
             f"max_DD={performance_metrics['maximum_drawdown_fraction']*100:.1f}%"
         )
 
-    ax_wealth.axhline(
-        y=INITIAL_PORTFOLIO_WEALTH_DOLLARS, color=_SPINE,
-        linewidth=0.8, linestyle="--", alpha=0.5,
-    )
-    ax_wealth.legend(fontsize=8, loc="upper left")
-    ax_wealth.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"${x:,.0f}"))
-    _apply_dark_axis_styling(
+    ax_wealth.axhline(INITIAL_PORTFOLIO_WEALTH_DOLLARS, color=style.SOFT_INK, linewidth=0.8)
+    ax_wealth.set_ylim(0, None)
+    ax_wealth.yaxis.set_major_formatter(lambda y, _: f"${y:,.0f}")
+    _set_trading_dates(ax_wealth, return_day_date_index)
+    style.set_title(
         ax_wealth,
-        title="Cost Sweep — AdaHedge Cumulative Wealth",
-        xlabel="Date",
-        ylabel=f"Wealth (USD, start=${INITIAL_PORTFOLIO_WEALTH_DOLLARS:,.0f})",
+        f"AdaHedge makes {yearly_returns['no costs']} a year without costs, "
+        f"{yearly_returns['10 bp']} with 10 bp",
+        "Its wealth for four levels of costs. 10 bp is 0.1% of what it buys or sells.",
     )
 
-    ax_sharpe.axhline(y=0, color=_SPINE, linewidth=0.8, linestyle="--", alpha=0.5)
-    ax_sharpe.legend(fontsize=8, loc="upper left")
-    _apply_dark_axis_styling(
+    # The four lines are almost the same, so a band covers all of them.
+    ax_sharpe.fill_between(
+        return_day_date_index, np.min(rolling_sharpes, axis=0), np.max(rolling_sharpes, axis=0),
+        color=style.RED_STEPS[0], linewidth=0, alpha=0.5,
+    )
+    ax_sharpe.axhline(0, color=style.SOFT_INK, linewidth=0.8)
+    style.set_panel_title(
         ax_sharpe,
-        title=f"Cost Sweep — Rolling {ROLLING_SHARPE_WINDOW_SIZE_IN_DAYS}d Sharpe",
-        xlabel="Date",
-        ylabel="Annualised Sharpe (Risk-Free=0)",
+        f"{ROLLING_SHARPE_WINDOW_SIZE_IN_DAYS}-day Sharpe ratio. "
+        "Red is 10 bp, the band goes from no costs down to 25 bp.",
     )
-
-    fig.suptitle(
-        "AdaHedge Sensitivity to Transaction Costs  "
-        "[c in {0, 5bp, 10bp, 25bp} per unit net turnover]",
-        fontsize=12, fontweight="bold", color=_TITLE, y=1.015,
-    )
-    fig.tight_layout()
+    style.label_line_ends(ax_wealth, return_day_date_index[-1], wealth_labels)
     _save_plot_to_directory(fig, "trading-07-cost-sweep")
 
 

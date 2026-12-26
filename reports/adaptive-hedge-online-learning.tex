@@ -12,7 +12,6 @@
 \usepackage{amsmath,amsthm,amssymb}
 \usepackage{bm}
 \usepackage{graphicx}
-\usepackage{subfig}
 \usepackage{booktabs}
 \usepackage{hyperref}
 \usepackage{xcolor}
@@ -349,7 +348,7 @@ Two simpler players put the numbers in perspective. One keeps equal weights and 
 learns. The other follows the leader: it always plays the expert with the lowest
 loss so far.
 
-The dashed grey line in the regret plots is $\sqrt{t \ln K / 2}$, the limit for a Hedge
+The dashed line in the regret plots is $\sqrt{t \ln K / 2}$, the limit for a Hedge
 tuned to exactly $t$ rounds. No single rate is tuned to every $t$, so a fixed
 rate may cross the line early on without breaking any theorem.
 
@@ -359,29 +358,20 @@ rate may cross the line early on without breaking any theorem.
 
 \subsection{Stochastic Regime}
 
-\begin{figure}[h]
+\begin{figure}[!ht]
   \centering
-  \subfloat[Cumulative losses\label{fig:stoch_loss}]{%
-    \includegraphics[width=0.48\textwidth]{../figures/stochastic-cumulative-loss.png}}
-  \hspace{1em}
-  \subfloat[Cumulative regret\label{fig:stoch_regret}]{%
-    \includegraphics[width=0.48\textwidth]{../figures/stochastic-cumulative-regret.png}}
+  \includegraphics[width=\textwidth]{../figures/stochastic-cumulative-regret.png}
+
+  \vspace{4pt}
+  \includegraphics[width=0.484\textwidth]{../figures/stochastic-cumulative-loss.png}\hfill
+  \includegraphics[width=0.484\textwidth]{../figures/stochastic-learning-rate-decay.png}
   \caption{%
     Stochastic regime. AdaHedge finds Expert~0 almost at once, and its regret
     stops growing. The two smallest rates pay about $20$ times as much before they
-    get there.
+    get there. The mixability gap never uses up the first budget, $b(1) \approx 2.19$,
+    so the learning rate stays at $1$.
   }
   \label{fig:stochastic}
-\end{figure}
-
-\begin{figure}[h]
-  \centering
-  \includegraphics[width=0.58\textwidth]{../figures/stochastic-learning-rate-decay.png}
-  \caption{%
-    AdaHedge's learning rate in the stochastic regime. The mixability gap never
-    uses up the first budget, $b(1) \approx 2.19$, so the rate stays at $1$.
-  }
-  \label{fig:stoch_eta}
 \end{figure}
 
 By the end, Expert~0 has lost $2{,}978$ times and the others between $4{,}931$ and
@@ -402,29 +392,20 @@ leader does best, with $1.08$.
 
 \subsection{Adversarial Regime}
 
-\begin{figure}[h]
+\begin{figure}[!ht]
   \centering
-  \subfloat[Cumulative losses\label{fig:adv_loss}]{%
-    \includegraphics[width=0.48\textwidth]{../figures/adversarial-cumulative-loss.png}}
-  \hspace{1em}
-  \subfloat[Cumulative regret\label{fig:adv_regret}]{%
-    \includegraphics[width=0.48\textwidth]{../figures/adversarial-cumulative-regret.png}}
+  \includegraphics[width=\textwidth]{../figures/adversarial-cumulative-regret.png}
+
+  \vspace{4pt}
+  \includegraphics[width=0.484\textwidth]{../figures/adversarial-cumulative-loss.png}\hfill
+  \includegraphics[width=0.484\textwidth]{../figures/adversarial-learning-rate-decay.png}
   \caption{%
     Adversarial regime: the best expert swaps at $t = T/2$. The losses rise faster
-    after the swap (a), but the regret stays flat (b), because the best single
-    expert suffers just as much.
+    after the swap (bottom left), but the regret stays flat (top), because the best
+    single expert suffers just as much. The learning rate stays at $1$, as the first
+    budget is never used up.
   }
   \label{fig:adversarial}
-\end{figure}
-
-\begin{figure}[h]
-  \centering
-  \includegraphics[width=0.58\textwidth]{../figures/adversarial-learning-rate-decay.png}
-  \caption{%
-    AdaHedge's learning rate in the adversarial regime. It stays at $1$, as the
-    first budget is never used up.
-  }
-  \label{fig:adv_eta}
 \end{figure}
 
 AdaHedge ends with a regret of $1.72$, just below the $1.91$ that Lemma~4 allows
@@ -451,29 +432,20 @@ weight to Expert~1 before it is gone. They end at $4.06$ and $4.10$.
 
 \subsection{Low-Gap Stochastic Regime}
 
-\begin{figure}[h]
+\begin{figure}[!ht]
   \centering
-  \subfloat[Cumulative losses\label{fig:lowgap_loss}]{%
-    \includegraphics[width=0.48\textwidth]{../figures/low-gap-cumulative-loss.png}}
-  \hspace{1em}
-  \subfloat[Cumulative regret\label{fig:lowgap_regret}]{%
-    \includegraphics[width=0.48\textwidth]{../figures/low-gap-cumulative-regret.png}}
+  \includegraphics[width=\textwidth]{../figures/low-gap-cumulative-regret.png}
+
+  \vspace{4pt}
+  \includegraphics[width=0.484\textwidth]{../figures/low-gap-cumulative-loss.png}\hfill
+  \includegraphics[width=0.484\textwidth]{../figures/low-gap-learning-rate-decay.png}
   \caption{%
-    Low-gap stochastic regime. The losses look the same (a). The regret shows that
-    $\eta=1$ and $\eta=0.5$ settle on Expert~0 after about $3{,}000$ rounds, while AdaHedge
-    keeps paying (b).
+    Low-gap stochastic regime. The losses look almost the same (bottom left). The
+    regret shows that $\eta=1$ and $\eta=0.5$ settle on Expert~0 after about $3{,}000$
+    rounds, while AdaHedge keeps paying (top). All four resets happen in the first
+    $1{,}797$ rounds (bottom right).
   }
   \label{fig:lowgap}
-\end{figure}
-
-\begin{figure}[h]
-  \centering
-  \includegraphics[width=0.58\textwidth]{../figures/low-gap-learning-rate-decay.png}
-  \caption{%
-    AdaHedge's learning rate in the low-gap regime. All four resets happen in the
-    first $1{,}797$ rounds.
-  }
-  \label{fig:lowgap_eta}
 \end{figure}
 
 This is the only test in which AdaHedge changes its rate. While the experts are
@@ -507,6 +479,7 @@ this small that point can be far beyond $10{,}000$ rounds.
   \texttt{code/adahedge.py} with seed 777. $K=2$ in the adversarial test and $K=4$ in
   the other two.}
   \label{tab:summary}
+  \vspace{6pt}
   \begin{tabular}{lrrr}
     \toprule
     Algorithm & Stochastic & Adversarial & Low-gap \\

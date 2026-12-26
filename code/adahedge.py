@@ -14,9 +14,7 @@
 import os
 import numpy as np
 
-# Draw to files only, without opening a window.
-import matplotlib
-matplotlib.use("Agg")
+import plot_style as style
 import matplotlib.pyplot as plt
 
 # ── Reproducibility ────────────────────────────────────────────────────────────
@@ -600,145 +598,60 @@ def compute_fixed_hedge_worst_case_bound(
 #  SECTION 5 -- PLOT HELPERS
 # ══════════════════════════════════════════════════════════════════════════════
 
-# ── Colour palette ────────────────────────────────────────────────────────────
-COLOR_ADAHEDGE           = "#F72585"   # Hot magenta    — the one to follow
-COLOR_BEST_EXPERT        = "#06D6A0"   # Emerald teal   — lowest total loss so far
-COLOR_HEDGE_CONSERVATIVE = "#4CC9F0"   # Icy cyan       — η = 0.1
-COLOR_HEDGE_MODERATE     = "#FF9F1C"   # Warm amber     — η = 0.5
-COLOR_HEDGE_AGGRESSIVE   = "#F77F00"   # Vivid orange   — η = 1.0
-COLOR_HEDGE_WORST_CASE   = "#4361EE"   # Indigo         — η = η*(T) optimal
-COLOR_HEDGE_POSTHOC      = "#9B5DE5"   # Soft violet    — η = η*(L*) post-hoc
-COLOR_THEORETICAL_BOUND  = "#666680"   # Muted grey     — dashed bound reference
-_ACCENT_AMBER            = "#FFBE0B"   # Amber          — segment boundaries
+ADAHEDGE_LABEL = "AdaHedge (φ=2)"
 
-# ── Per-algorithm style maps (shared by all three plot functions) ─────────────
-_ALGO_COLOUR = {
-    "AdaHedge (φ=2)":            COLOR_ADAHEDGE,
-    "Hedge η=0.1":               COLOR_HEDGE_CONSERVATIVE,
-    "Hedge η=0.5":               COLOR_HEDGE_MODERATE,
-    "Hedge η=1.0":               COLOR_HEDGE_AGGRESSIVE,
-    "Hedge η=η*(T) worst-case":  COLOR_HEDGE_WORST_CASE,
-    "Hedge η=η*(L*) post-hoc":   COLOR_HEDGE_POSTHOC,
-}
-_ALGO_LINESTYLE = {
-    "AdaHedge (φ=2)":            "-",
-    "Hedge η=0.1":               "-.",
-    "Hedge η=0.5":               "-.",
-    "Hedge η=1.0":               "-.",
-    "Hedge η=η*(T) worst-case":  ":",
-    "Hedge η=η*(L*) post-hoc":   ":",
-}
-_ALGO_LINEWIDTH = {
-    "AdaHedge (φ=2)":            2.6,   # thicker than the rest
-    "Hedge η=0.1":               1.3,
-    "Hedge η=0.5":               1.3,
-    "Hedge η=1.0":               1.3,
-    "Hedge η=η*(T) worst-case":  1.6,
-    "Hedge η=η*(L*) post-hoc":   1.6,
+# The fixed rates, from the lowest to the highest in every regime.
+FIXED_RATE_STYLES = {
+    "Hedge η=η*(L*) post-hoc":  ("η*(L*)",  style.VIOLET),
+    "Hedge η=η*(T) worst-case": ("η*(T)",   style.BLUE),
+    "Hedge η=0.1":              ("η = 0.1", style.TEAL),
+    "Hedge η=0.5":              ("η = 0.5", style.OCHRE),
+    "Hedge η=1.0":              ("η = 1",   style.INK),
 }
 
-# ── Dark-theme colour tokens ──────────────────────────────────────────────────
-_BG    = "#0A0A14"   # figure background (very dark navy)
-_PANEL = "#0F0F1F"   # axes panel (slightly lighter — adds depth)
-_SPINE = "#252540"   # spine / border lines
-_GRID  = "#1A1A30"   # grid lines
-_LABEL = "#D0D0EE"   # axis / tick labels
-_TITLE = "#EEEEFF"   # title text
 
-# ── Global matplotlib style ───────────────────────────────────────────────────
-plt.rcParams.update({
-    "figure.facecolor":  _BG,
-    "axes.facecolor":    _PANEL,
-    "axes.edgecolor":    _SPINE,
-    "axes.labelcolor":   _LABEL,
-    "axes.titlecolor":   _TITLE,
-    "text.color":        _LABEL,
-    "xtick.color":       _LABEL,
-    "ytick.color":       _LABEL,
-    "xtick.direction":   "out",
-    "ytick.direction":   "out",
-    "grid.color":        _GRID,
-    "grid.linestyle":    "-",
-    "grid.alpha":        1.0,
-    "grid.linewidth":    0.6,
-    "legend.facecolor":  _BG,
-    "legend.edgecolor":  _SPINE,
-    "legend.labelcolor": _LABEL,
-    "legend.framealpha": 0.90,
-    "font.family":       "sans-serif",
-    "font.size":         10,
-    "axes.titlesize":    12,
-    "axes.labelsize":    10,
-    "axes.titlepad":     10,
-    "lines.linewidth":   1.8,
-    "lines.antialiased": True,
-    "figure.dpi":        150,
-    "savefig.dpi":       150,
-    "savefig.facecolor": _BG,
-})
-
-
-def _style_axis(ax, title: str, xlabel: str, ylabel: str, round_indices):
-    """Apply consistent dark-theme finishing touches to an axis."""
-    ax.set_title(title, fontweight="bold")
-    ax.set_xlabel(xlabel, labelpad=6)
-    ax.set_ylabel(ylabel, labelpad=6)
-    ax.set_xlim(round_indices[0], round_indices[-1])
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    for spine in ("left", "bottom"):
-        ax.spines[spine].set_linewidth(0.8)
-    ax.minorticks_on()
-    ax.grid(True, which="major", linewidth=0.6)
-    ax.grid(True, which="minor", linewidth=0.3, alpha=0.6)
-    ax.tick_params(axis="both", which="major", length=4, width=0.8, pad=4)
-    ax.tick_params(axis="both", which="minor", length=2, width=0.5)
+def _style_rounds_axis(ax, total_number_of_rounds: int) -> None:
+    ax.set_xlim(0, total_number_of_rounds)
+    ax.xaxis.set_major_formatter(lambda x, _: f"{x:,.0f}")
+    ax.set_xlabel("Round")
 
 
 def save_figure_to_plots_directory(figure_handle, filename_without_extension: str):
-    full_output_path = os.path.join(
+    style.save(figure_handle, os.path.join(
         PLOTS_OUTPUT_DIRECTORY, filename_without_extension + ".png"
-    )
-    figure_handle.savefig(full_output_path, bbox_inches="tight")
-    plt.close(figure_handle)
-    print(f"  [SAVED] {full_output_path}")
+    ))
 
 
 def plot_cumulative_losses(
     round_indices: np.ndarray,
     results_by_algorithm_name: dict,
     cumulative_best_expert_losses: np.ndarray,
-    regime_display_name: str,
     filename_prefix: str,
 ) -> None:
-    """Plot cumulative loss over time for all algorithms + best expert."""
-    fig, ax = plt.subplots(figsize=(8, 5))
+    """Plot the total loss so far of every algorithm and of the best expert."""
+    fig, ax = plt.subplots(figsize=(style.HALF_WIDTH, 2.15))
 
+    for label, (_, colour) in FIXED_RATE_STYLES.items():
+        ax.plot(
+            round_indices, results_by_algorithm_name[label]["cumulative_loss_of_learner"],
+            color=style.GREY, linewidth=1.2,
+            label="the five fixed rates" if label == "Hedge η=0.1" else None,
+        )
+    adahedge_losses = results_by_algorithm_name[ADAHEDGE_LABEL]["cumulative_loss_of_learner"]
+    ax.plot(round_indices, adahedge_losses, color=style.RED, linewidth=2.0, label="AdaHedge")
     ax.plot(
         round_indices, cumulative_best_expert_losses,
-        color=COLOR_BEST_EXPERT, linewidth=2.0, linestyle="--",
-        label="Best Expert in Hindsight (L*_T)", zorder=5,
+        color=style.INK, linewidth=1.0, linestyle=(0, (4, 3)), label="best expert so far",
     )
-    for label, result in results_by_algorithm_name.items():
-        is_hero = "AdaHedge" in label
-        ax.plot(
-            round_indices, result["cumulative_loss_of_learner"],
-            color=_ALGO_COLOUR.get(label, "#FFFFFF"),
-            linestyle=_ALGO_LINESTYLE.get(label, "-"),
-            linewidth=_ALGO_LINEWIDTH.get(label, 1.8),
-            alpha=1.0 if is_hero else 0.80,
-            zorder=10 if is_hero else 3,
-            label=label,
-        )
 
-    ax.legend(loc="upper left", fontsize=8, borderpad=0.6,
-              labelspacing=0.4, handlelength=2.0)
-    _style_axis(ax,
-                title=f"Cumulative Losses — {regime_display_name}",
-                xlabel="Round  t",
-                ylabel=r"Cumulative Loss  $\sum_{s=1}^{t}\,\ell_s$",
-                round_indices=round_indices)
-    fig.tight_layout()
+    ax.legend(loc="upper left", reverse=True)
+    ax.set_ylim(0, 5_400)
+    ax.yaxis.set_major_formatter(lambda y, _: f"{y:,.0f}")
+    _style_rounds_axis(ax, len(round_indices))
+    style.set_title(
+        ax, f"AdaHedge loses {adahedge_losses[-1]:,.0f}",
+        f"Total loss. The best expert loses {cumulative_best_expert_losses[-1]:,.0f}.",
+    )
     save_figure_to_plots_directory(fig, f"{filename_prefix}-cumulative-loss")
 
 
@@ -746,78 +659,83 @@ def plot_cumulative_regrets(
     round_indices: np.ndarray,
     results_by_algorithm_name: dict,
     total_number_of_experts: int,
-    regime_display_name: str,
+    regime_short_name: str,
+    loss_description: str,
     filename_prefix: str,
+    label_round: int | None = None,
 ) -> None:
-    """Plot cumulative regret, with the limit of a Hedge tuned to each t."""
-    fig, ax = plt.subplots(figsize=(8, 5))
+    """
+    Plot cumulative regret, with the limit of a Hedge tuned to each t.
+
+    label_round: name the lines there, and not at their ends. For a regime where
+    they all meet at the end.
+    """
+    fig, ax = plt.subplots(figsize=(style.FULL_WIDTH, 2.75))
 
     T     = len(round_indices)
     bound = compute_fixed_hedge_worst_case_bound(T, total_number_of_experts)
-    ax.plot(
-        round_indices, bound,
-        color=COLOR_THEORETICAL_BOUND, linestyle="--", linewidth=1.4,
-        label=r"Limit for Hedge tuned to $t$ rounds: $\sqrt{t\,\ln K\,/\,2}$", zorder=2,
-    )
-    for label, result in results_by_algorithm_name.items():
-        is_hero = "AdaHedge" in label
-        ax.plot(
-            round_indices, result["cumulative_regret_of_learner"],
-            color=_ALGO_COLOUR.get(label, "#FFFFFF"),
-            linestyle=_ALGO_LINESTYLE.get(label, "-"),
-            linewidth=_ALGO_LINEWIDTH.get(label, 1.8),
-            alpha=1.0 if is_hero else 0.80,
-            zorder=10 if is_hero else 3,
-            label=label,
-        )
+    ax.plot(round_indices, bound, color=style.SOFT_INK, linestyle=(0, (6, 4)), linewidth=1.0)
 
-    ax.set_ylim(bottom=min(0.0, ax.get_ylim()[0]))
-    ax.legend(loc="upper left", fontsize=8, borderpad=0.6,
-              labelspacing=0.4, handlelength=2.0)
-    _style_axis(ax,
-                title=f"Cumulative Regret — {regime_display_name}",
-                xlabel="Round  t",
-                ylabel=r"Cumulative Regret  $R_t$",
-                round_indices=round_indices)
-    fig.tight_layout()
+    curves = [
+        (results_by_algorithm_name[label]["cumulative_regret_of_learner"], name, colour, 1.3)
+        for label, (name, colour) in FIXED_RATE_STYLES.items()
+    ]
+    adahedge_regret = results_by_algorithm_name[ADAHEDGE_LABEL]["cumulative_regret_of_learner"]
+    curves.append((adahedge_regret, "AdaHedge", style.RED, 2.0))
+    for regret, _, colour, line_width in curves:
+        ax.plot(round_indices, regret, color=colour, linewidth=line_width)
+
+    ax.set_ylim(min(0.0, adahedge_regret.min()), bound[-1] * 1.06)
+    _style_rounds_axis(ax, T)
+    style.set_title(
+        ax, f"{regime_short_name}: AdaHedge ends with a regret of {adahedge_regret[-1]:.2f}",
+        f"Regret so far. {loss_description}",
+    )
+
+    limit_label = (bound[-1], "limit when tuned\nto t rounds", style.SOFT_INK, False)
+    if label_round is None:
+        style.label_line_ends(ax, T, [limit_label] + [
+            (regret[-1], f"{name}  {regret[-1]:.2f}", colour, name == "AdaHedge")
+            for regret, name, colour, _ in curves
+        ])
+    else:
+        style.label_line_ends(ax, T, [limit_label])
+        style.label_on_lines(ax, label_round, [
+            (regret[label_round - 1], name) for regret, name, _, _ in curves
+        ])
     save_figure_to_plots_directory(fig, f"{filename_prefix}-cumulative-regret")
 
 
 def plot_adahedge_learning_rate_decay(
     round_indices: np.ndarray,
     adahedge_result: dict,
-    regime_display_name: str,
     filename_prefix: str,
 ) -> None:
-    """Plot the AdaHedge learning rate η_t, with a line at every reset."""
-    eta_traj   = adahedge_result["learning_rate_at_each_round"]
-    boundaries = adahedge_result["segment_boundary_round_indices"]
-    n_segments = adahedge_result["total_number_of_segments_used"]
+    """Plot AdaHedge's learning rate. Every step down is a reset."""
+    learning_rates   = adahedge_result["learning_rate_at_each_round"]
+    segment_starts   = adahedge_result["segment_boundary_round_indices"]
+    number_of_resets = len(segment_starts) - 1
 
-    fig, ax = plt.subplots(figsize=(8, 4))
+    fig, ax = plt.subplots(figsize=(style.HALF_WIDTH, 2.15))
+    ax.plot(round_indices, learning_rates, color=style.RED, linewidth=2.0)
 
-    # The first segment starts the run, so it isn't a reset.
-    for i, bnd in enumerate(boundaries[1:]):
-        ax.axvline(
-            x=bnd + 1, color=_ACCENT_AMBER, linestyle="--",
-            alpha=0.50, linewidth=0.9,
-            label="Reset (Δ ≥ b(η))" if i == 0 else None,
-        )
+    # The same scale in every regime, so the plots can be compared.
+    rates_shown = [1.0, 0.5, 0.25, 0.125, 0.0625]
+    ax.set_yscale("log", base=2)
+    ax.set_ylim(0.045, 1.4)
+    ax.set_yticks(rates_shown, [f"{rate:g}" for rate in rates_shown])
+    ax.minorticks_off()
+    _style_rounds_axis(ax, len(round_indices))
 
-    ax.plot(
-        round_indices, eta_traj,
-        color=COLOR_ADAHEDGE, linewidth=2.2,
-        label=f"η_t  (AdaHedge, φ=2), segments: {n_segments}",
+    ax.annotate(
+        f"η = {learning_rates[-1]:g} from round {segment_starts[-1] + 1:,} on",
+        xy=(len(round_indices), learning_rates[-1]), xytext=(0, 4),
+        textcoords="offset points", ha="right", va="bottom",
     )
-
-    ax.set_yscale("log")
-    ax.legend(loc="upper right", fontsize=8, borderpad=0.6, labelspacing=0.4)
-    _style_axis(ax,
-                title=f"AdaHedge Learning Rate Decay — {regime_display_name}",
-                xlabel="Round  t",
-                ylabel=r"Learning Rate  $\eta_t$  (log scale)",
-                round_indices=round_indices)
-    fig.tight_layout()
+    style.set_title(
+        ax, f"It resets {number_of_resets} times" if number_of_resets else "It never resets",
+        "AdaHedge's learning rate, halved at each reset.",
+    )
     save_figure_to_plots_directory(fig, f"{filename_prefix}-learning-rate-decay")
 
 
@@ -875,8 +793,11 @@ def print_adahedge_details(
 def run_full_simulation_for_regime(
     loss_matrix: np.ndarray,
     regime_display_name: str,
+    regime_short_name: str,
+    loss_description: str,
     filename_prefix: str,
     segment_learning_rate_decay_factor: float = 2.0,
+    label_round: int | None = None,
 ) -> dict:
     """
     Run a complete simulation experiment for a single loss regime.
@@ -886,9 +807,12 @@ def run_full_simulation_for_regime(
 
     Args:
         loss_matrix                        : (T, K) loss matrix for this regime.
-        regime_display_name                : Name for titles.
+        regime_display_name                : Name in the printed output.
+        regime_short_name                  : Name in the plot titles.
+        loss_description                   : How the losses are drawn, one sentence.
         filename_prefix                    : Filename prefix for saved plots.
         segment_learning_rate_decay_factor : φ for AdaHedge (default 2).
+        label_round                        : see plot_cumulative_regrets().
 
     Returns:
         The AdaHedge result, so main() can look closer at one regime.
@@ -991,7 +915,6 @@ def run_full_simulation_for_regime(
         round_indices=round_indices,
         results_by_algorithm_name=all_results,
         cumulative_best_expert_losses=cumulative_best_expert_losses,
-        regime_display_name=regime_display_name,
         filename_prefix=filename_prefix,
     )
 
@@ -999,14 +922,15 @@ def run_full_simulation_for_regime(
         round_indices=round_indices,
         results_by_algorithm_name=all_results,
         total_number_of_experts=total_number_of_experts,
-        regime_display_name=regime_display_name,
+        regime_short_name=regime_short_name,
+        loss_description=loss_description,
         filename_prefix=filename_prefix,
+        label_round=label_round,
     )
 
     plot_adahedge_learning_rate_decay(
         round_indices=round_indices,
         adahedge_result=adahedge_result,
-        regime_display_name=regime_display_name,
         filename_prefix=filename_prefix,
     )
 
@@ -1046,6 +970,8 @@ def main():
             "Stochastic  "
             "[Expert 0: Bernoulli(0.3),  Others: Bernoulli(0.5)]"
         ),
+        regime_short_name="Stochastic regime",
+        loss_description="Expert 0 loses 30% of the time, the other three 50%.",
         filename_prefix="stochastic",
         segment_learning_rate_decay_factor=phi,
     )
@@ -1066,6 +992,9 @@ def main():
             "Adversarial  "
             "[Best expert swaps halfway:  Expert 0->1 at t=T/2]"
         ),
+        regime_short_name="Adversarial regime",
+        loss_description="The experts lose 30% and 70% of the time, and swap halfway.",
+        label_round=total_number_of_rounds // 2,
         filename_prefix="adversarial",
         segment_learning_rate_decay_factor=phi,
     )
@@ -1100,6 +1029,8 @@ def main():
             "Low-Gap Stochastic  "
             "[Expert 0: Bernoulli(0.49),  Others: Bernoulli(0.50)]"
         ),
+        regime_short_name="Low-gap regime",
+        loss_description="Expert 0 loses 49% of the time, the other three 50%.",
         filename_prefix="low-gap",
         segment_learning_rate_decay_factor=phi,
     )
