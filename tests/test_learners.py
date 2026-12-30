@@ -114,6 +114,21 @@ class SameAsThePapers(unittest.TestCase):
                         learners.AdaHedge2014(1, losses.shape[1]), losses * scale + offset)
                     np.testing.assert_allclose(moved, weights, atol=1e-6)
 
+    def test_proven_limits_by_hand(self):
+        """
+        Lemma 4 of the 2011 paper, with 1 segment and 2 experts:
+            2 ln 2 * 1 + (ln 2 / (e - 1) + 1/8) = 1.386 + 0.403 + 0.125 = 1.915
+        and with 5 segments and 4 experts:
+            2 ln 4 * 31 + 5 * (ln 4 / (e - 1) + 1/8) = 85.950 + 4.034 + 0.625 = 90.609
+
+        Theorem 8 of the 2014 paper, when the best of 2 experts loses 50 of 100 rounds:
+            2 sqrt(50 * 50 / 100 * ln 2) + 16/3 ln 2 + 2 = 8.326 + 3.697 + 2 = 14.022
+        """
+        limit = adahedge.compute_adahedge_regret_limit
+        self.assertAlmostEqual(limit(1, 2), 1.915, places=3)
+        self.assertAlmostEqual(limit(5, 4), 90.609, places=3)
+        self.assertAlmostEqual(learners.compute_2014_regret_limit(50, 100, 2), 14.022, places=3)
+
     def test_regret_stays_below_the_proven_limits(self):
         rng = np.random.default_rng(3)
         for experts in (2, 5, 30):
