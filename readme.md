@@ -1,6 +1,6 @@
 # No Regrets, Just Losses: Online Learning with Adaptive Hedge
 
-AdaHedge listens to a group of experts and learns whom to trust. Theory limits its regret: how much more it can lose than the best of them. I wrote it from scratch, tested it on coin flips, then gave it a pretend $1,000 and 36 trading rules. It kept within the limit, and $453 was left.
+AdaHedge listens to a group of experts and learns whom to trust. Theory limits its regret: how much more it can lose than the best of them. I wrote it from scratch, tested it on coin flips, then gave it a pretend $1,000 and 36 trading rules. It kept within the limit, as the algorithm counts losses, and $453 was left.
 
 ![Wealth from 2019 to June 2026: AdaHedge turns $1,000 into $453, buy-and-hold turns it into $2,882](figures/trading-01-cumulative-wealth.png)
 
