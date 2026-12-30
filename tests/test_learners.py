@@ -126,11 +126,9 @@ class SameAsThePapers(unittest.TestCase):
                 limit = [adahedge.compute_adahedge_regret_limit(m, experts) for m in old.segments_used]
                 self.assertTrue((regret < limit).all())
 
-                # Theorem 8 of the 2014 paper, with L* the loss of the best expert.
                 regret = learners.play(learners.AdaHedge2014(300, experts), games)[-1]
                 best = np.sum(games, axis=0).min(axis=0)
-                log_k, rounds = np.log(experts), len(games)
-                limit = 2 * np.sqrt(best * (rounds - best) / rounds * log_k) + 16 / 3 * log_k + 2
+                limit = learners.compute_2014_regret_limit(best, len(games), experts)
                 self.assertTrue((regret < limit).all())
 
     def test_mixability_gap_is_never_negative_and_matches_its_definition(self):

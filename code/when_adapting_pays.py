@@ -7,7 +7,7 @@ best in all of them. Four experiments look further:
     1. Two experts take turns losing, the sequence that punishes a high rate most.
     2. The three tests again, 1,000 games each.
     3. Losses of a size nobody told the learner.
-    4. Every possible game of 18 rounds against AdaHedge's limit.
+    4. Every possible game of 18 rounds against the limits of both AdaHedges.
 
 Results go to reports/when-adapting-pays.txt, plots to figures/.
 """
@@ -235,9 +235,7 @@ def run_every_game(rounds: int = 18) -> None:
     """In each round one of two experts loses, so there are 2 ** rounds games."""
     games = np.arange(2 ** rounds)
     loser_is_second = (games[:, None] >> np.arange(rounds)) & 1
-    losses_by_round = (
-        np.stack([1 - second, second]) for second in loser_is_second.T
-    )
+    losses_by_round = np.stack([1 - loser_is_second.T, loser_is_second.T], axis=1)
     adahedge = learners.AdaHedge2011(len(games), 2)
     regret = learners.play(adahedge, losses_by_round)[-1]
     limit_by_segments = {
@@ -247,10 +245,17 @@ def run_every_game(rounds: int = 18) -> None:
     share_of_limit = regret / limit
     assert share_of_limit.max() < 1, "a game broke Lemma 4"
 
+    regret_2014 = learners.play(learners.AdaHedge2014(len(games), 2), losses_by_round)[-1]
+    best_experts_loss = losses_by_round.sum(axis=0).min(axis=0)
+    share_of_limit_2014 = regret_2014 / learners.compute_2014_regret_limit(best_experts_loss, rounds, 2)
+    assert share_of_limit_2014.max() < 1, "a game broke Theorem 8 of the 2014 paper"
+
     report(f"\n4. All {len(games):,} games of {rounds} rounds in which one of two experts loses")
     report(f"   Highest regret: {regret.max():.2f}")
     report(f"   Closest to its limit: {share_of_limit.max():.1%}")
     report(f"   Share of games that end below half of their limit: {(share_of_limit < 0.5).mean():.1%}")
+    report(f"   AdaHedge 2014: highest regret {regret_2014.max():.2f}, "
+           f"closest to its limit {share_of_limit_2014.max():.1%}")
 
     fig, ax = plt.subplots(figsize=(style.FULL_WIDTH, 2.4))
     ax.hist(share_of_limit, bins=np.arange(-0.2, 1.001, 0.02), color=style.RED,

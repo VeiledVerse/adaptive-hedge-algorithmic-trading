@@ -48,3 +48,4 @@
    Highest regret: 3.34
    Closest to its limit: 93.4%
    Share of games that end below half of their limit: 44.4%
+   AdaHedge 2014: highest regret 2.75, closest to its limit 30.5%

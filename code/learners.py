@@ -137,6 +137,19 @@ class AdaHedge2014(Hedge):
             self.learning_rate = self.log_k / self.total_gap
 
 
+def compute_2014_regret_limit(
+    best_experts_loss: np.ndarray, number_of_rounds: int, number_of_experts: int
+) -> np.ndarray:
+    """
+    The highest regret AdaHedge2014 can have when losses lie between 0 and 1.
+
+    Theorem 8 of the 2014 paper. It needs the loss of the best expert, so it is
+    known only after the game.
+    """
+    best, rounds, log_k = best_experts_loss, number_of_rounds, np.log(number_of_experts)
+    return 2 * np.sqrt(best * (rounds - best) / rounds * log_k) + 16 / 3 * log_k + 2
+
+
 def play(learner: Hedge, losses_by_round, keep_weights: bool = False):
     """
     Play all games to the end.
